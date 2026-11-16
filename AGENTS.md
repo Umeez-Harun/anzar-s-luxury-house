@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application architecture
+- Keep storefront data and commerce interactions in browser-local persistence with pure shared domain helpers, because this application must run without hosted services or external APIs.
+- Keep customer-facing shopping routes separate from the owner management route, because owner operations are not part of customer account flows.
