@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, ShoppingBag, Check, Minus, Plus, Search, Trash2, Undo2, UserRound, X } from "lucide-react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { ArrowRight, ShoppingBag, Check, Minus, Plus, Trash2, Undo2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { effectivePrice, lineSubtotal, promoDiscountTotal, validPromo, volumeDiscountTotal, type Order, type Promo } from "@/lib/store";
 import { useStore } from "@/components/StoreProvider";
+import { cardNumberValid, currentAccount, isValidEmail, PAYMENT_METHODS, type Account, type PaymentMethod } from "@/lib/accounts";
 
 const money = (amount: number, currency = "USD") => new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
 
@@ -24,10 +25,17 @@ export function StoreHeader() {
   const [city, setCity] = useState("");
   const [postal, setPostal] = useState("");
   const [country, setCountry] = useState("");
-  const [payment, setPayment] = useState<"Credit Card" | "Wire / Invoice">("Credit Card");
+  const [payment, setPayment] = useState<PaymentMethod>("Credit / Debit Card");
+  const [cardName, setCardName] = useState("");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvc, setCardCvc] = useState("");
+  const [checkoutError, setCheckoutError] = useState("");
+  const [confirmedEmail, setConfirmedEmail] = useState("");
+  const [account, setAccount] = useState<Account | null>(null);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const activeCategory = pathname.startsWith("/collection/") ? decodeURIComponent(pathname.split("/")[2] ?? "") : "";
   const [orderComplete, setOrderComplete] = useState("");
-  const [lookupEmail, setLookupEmail] = useState("");
-  const [lookupOrders, setLookupOrders] = useState<Order[] | null>(null);
   const [removedLine, setRemovedLine] = useState<{ productId: string; quantity: number } | null>(null);
   const [bagOpen, setBagOpen] = useState(false);
 
@@ -38,6 +46,17 @@ export function StoreHeader() {
   const shipping = cart.length ? data.settings.shippingFee : 0;
   const tax = Math.max(0, (subtotal - volumeSavings - promoSavings) * 0.08);
   const total = subtotal - volumeSavings - promoSavings + shipping + tax;
+
+  useEffect(() => {
+    const sync = () => {
+      const signedIn = currentAccount();
+      setAccount(signedIn);
+      if (signedIn) { setEmail((value) => value || signedIn.email); setName((value) => value || signedIn.name); }
+    };
+    sync();
+    window.addEventListener("anzars:session", sync);
+    return () => window.removeEventListener("anzars:session", sync);
+  }, []);
 
   useEffect(() => {
     const openBag = (event: Event) => {
@@ -81,12 +100,18 @@ export function StoreHeader() {
   function placeOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!cart.length) return;
+    setCheckoutError("");
+    if (!isValidEmail(email)) { setCheckoutError("Please enter a valid email — your confirmation is sent there."); return; }
+    if (payment === "Credit / Debit Card") {
+      if (!cardName.trim() || !cardNumberValid(cardNumber) || !/^(0[1-9]|1[0-2])\/\d{2}$/.test(cardExpiry.trim()) || !/^\d{3,4}$/.test(cardCvc.trim())) { setCheckoutError("Please check your card details."); return; }
+    }
     const order: Order = {
       id: `AZ-${Date.now().toString().slice(-7)}`,
       createdAt: new Date().toISOString(),
       status: "Pending",
-      email,
+      email: email.trim().toLowerCase(),
       name,
+      ...(account ? { accountId: account.id } : {}),
       address: `${address}, ${city}, ${postal}, ${country}`,
       items: cart.flatMap((line) => {
         const product = data.products.find((item) => item.id === line.productId);
@@ -99,7 +124,7 @@ export function StoreHeader() {
       tax,
       total,
       ...(promo ? { promoCode: promo.code } : {}),
-      payment,
+      payment: payment === "Credit / Debit Card" ? `Card ···· ${cardNumber.replace(/\s+/g, "").slice(-4)}` : payment,
     };
     setData((previous) => ({
       ...previous,
@@ -115,12 +140,10 @@ export function StoreHeader() {
     } catch { /* customer details stay in the current session */ }
     setCart([]);
     setPromo(undefined);
+    setCardNumber(""); setCardCvc(""); setCardExpiry("");
+    setConfirmedEmail(order.email);
     setOrderComplete(order.id);
     toast.success("Your order has been placed.");
-  }
-
-  function lookup() {
-    setLookupOrders(data.orders.filter((order) => order.email.toLowerCase() === lookupEmail.trim().toLowerCase()));
   }
 
   return (
@@ -129,18 +152,11 @@ export function StoreHeader() {
         <Link to="/" className="store-wordmark" aria-label="Anzar's home">ANZAR'S</Link>
         <div className="store-header__edition">OBJECTS OF QUIET DISTINCTION</div>
         <div className="store-header__actions">
-          <Sheet onOpenChange={(open) => { if (open) { setLookupOrders(null); setLookupEmail(""); } }}>
-            <SheetTrigger asChild><Button variant="ghost" size="sm" className="header-action"><UserRound /><span className="hidden sm:inline">Orders</span></Button></SheetTrigger>
-            <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-              <SheetHeader><SheetTitle>Order history</SheetTitle><SheetDescription>Look up orders with the email used at checkout.</SheetDescription></SheetHeader>
-              <div className="mt-6 flex gap-2"><Input type="email" placeholder="Email address" value={lookupEmail} onChange={(event) => setLookupEmail(event.target.value)} /><Button onClick={lookup}><Search />Find orders</Button></div>
-              {lookupOrders && <div className="mt-6 space-y-4">{lookupOrders.length === 0 ? <p className="text-sm text-muted-foreground">No orders found for that email.</p> : lookupOrders.map((order) => <div className="border-b border-border pb-4" key={order.id}><div className="flex justify-between gap-3"><strong>{order.id}</strong><span className="status-pill">{order.status}</span></div><p className="mt-1 text-sm text-muted-foreground">{new Date(order.createdAt).toLocaleDateString()} · {money(order.total, data.settings.currency)}</p><p className="mt-2 text-sm">{order.items.map((item) => `${item.name} × ${item.quantity}`).join(" · ")}</p></div>)}</div>}
-            </SheetContent>
-          </Sheet>
+          <Button asChild variant="ghost" size="sm" className="header-action"><Link to="/account" aria-label={account ? "Your account" : "Sign in or create an account"}><UserRound /><span className="hidden sm:inline">{account ? account.name.split(" ")[0] : "Sign in"}</span></Link></Button>
           <Sheet open={bagOpen} onOpenChange={(open) => { setBagOpen(open); if (open) { setCheckout(false); setOrderComplete(""); } }}>
             <SheetTrigger asChild><Button variant="ghost" size="sm" className="header-action bag-trigger" aria-label={`Open bag, ${count} items`}><ShoppingBag /><span className="hidden sm:inline">Bag</span><span className="bag-count">{count}</span></Button></SheetTrigger>
             <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-              {orderComplete ? <div className="flex min-h-[70vh] flex-col items-center justify-center text-center"><div className="mb-5 flex size-14 items-center justify-center rounded-full bg-secondary text-foreground"><Check /></div><p className="eyebrow">ORDER RECEIVED</p><SheetTitle className="mt-3 text-3xl">Thank you.</SheetTitle><SheetDescription className="mt-3 max-w-sm">Your order <strong>{orderComplete}</strong> is in our hands. A confirmation has been saved with your order history.</SheetDescription><Button className="mt-7" onClick={() => setOrderComplete("")}>Continue exploring</Button></div> : <>
+              {orderComplete ? <div className="flex min-h-[70vh] flex-col items-center justify-center text-center"><div className="mb-5 flex size-14 items-center justify-center rounded-full bg-secondary text-foreground"><Check /></div><p className="eyebrow">ORDER RECEIVED</p><SheetTitle className="mt-3 text-3xl">Thank you.</SheetTitle><SheetDescription className="mt-3 max-w-sm">Your order <strong>{orderComplete}</strong> is in our hands. A confirmation has been sent to <strong>{confirmedEmail}</strong>. You can follow it any time from your account.</SheetDescription><Button className="mt-7" onClick={() => setOrderComplete("")}>Continue exploring</Button></div> : <>
                 <SheetHeader><SheetTitle>{checkout ? "Secure checkout" : `Your bag · ${count}`}</SheetTitle><SheetDescription>{checkout ? "A few details, then your order is placed." : "Considered pieces, chosen by you."}</SheetDescription></SheetHeader>
                 {!checkout ? <>
                   <div className="mt-7 space-y-5">{cart.length === 0 ? <div className="py-16 text-center"><ShoppingBag className="mx-auto size-8 text-muted-foreground" /><p className="mt-4 font-serif text-xl">Your bag is waiting.</p><p className="mt-2 text-sm text-muted-foreground">Discover something considered.</p></div> : cart.map((line) => {
@@ -153,7 +169,12 @@ export function StoreHeader() {
                 </> : <form className="mt-7 space-y-5" onSubmit={placeOrder}>
                   <section><p className="eyebrow mb-3">01 — CONTACT</p><Label htmlFor="checkout-email">Email address</Label><Input id="checkout-email" type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></section>
                   <section className="space-y-3"><p className="eyebrow mb-3">02 — DELIVERY</p><div><Label htmlFor="checkout-name">Full name</Label><Input id="checkout-name" required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></div><div><Label htmlFor="checkout-address">Street address</Label><Input id="checkout-address" required autoComplete="street-address" value={address} onChange={(event) => setAddress(event.target.value)} /></div><div className="grid grid-cols-2 gap-3"><div><Label htmlFor="checkout-city">City</Label><Input id="checkout-city" required autoComplete="address-level2" value={city} onChange={(event) => setCity(event.target.value)} /></div><div><Label htmlFor="checkout-postal">Postal code</Label><Input id="checkout-postal" required autoComplete="postal-code" value={postal} onChange={(event) => setPostal(event.target.value)} /></div></div><div><Label htmlFor="checkout-country">Country</Label><Input id="checkout-country" required autoComplete="country-name" value={country} onChange={(event) => setCountry(event.target.value)} /></div></section>
-                  <section><p className="eyebrow mb-3">03 — PAYMENT</p><div className="grid grid-cols-2 gap-2">{(["Credit Card", "Wire / Invoice"] as const).map((method) => <Button key={method} type="button" variant={payment === method ? "default" : "outline"} onClick={() => setPayment(method)}>{method}</Button>)}</div><p className="mt-2 text-xs text-muted-foreground">Payment is simulated for this local storefront.</p></section>
+                  <section><p className="eyebrow mb-3">03 — PAYMENT</p><div className="payment-options" role="radiogroup" aria-label="Payment method">{PAYMENT_METHODS.map((method) => <button key={method} type="button" role="radio" aria-checked={payment === method} className={payment === method ? "payment-option is-active" : "payment-option"} onClick={() => setPayment(method)}><span className="payment-option__dot" /><span>{method}</span></button>)}</div>
+                    {payment === "Credit / Debit Card" && <div className="mt-4 space-y-3"><div><Label htmlFor="card-name">Name on card</Label><Input id="card-name" autoComplete="cc-name" value={cardName} onChange={(event) => setCardName(event.target.value)} /></div><div><Label htmlFor="card-number">Card number</Label><Input id="card-number" inputMode="numeric" autoComplete="cc-number" placeholder="1234 5678 9012 3456" value={cardNumber} onChange={(event) => setCardNumber(event.target.value.replace(/[^\d ]/g, "").slice(0, 23))} /></div><div className="grid grid-cols-2 gap-3"><div><Label htmlFor="card-expiry">Expiry (MM/YY)</Label><Input id="card-expiry" autoComplete="cc-exp" placeholder="08/29" value={cardExpiry} onChange={(event) => setCardExpiry(event.target.value.slice(0, 5))} /></div><div><Label htmlFor="card-cvc">Security code</Label><Input id="card-cvc" inputMode="numeric" autoComplete="cc-csc" value={cardCvc} onChange={(event) => setCardCvc(event.target.value.replace(/\D/g, "").slice(0, 4))} /></div></div></div>}
+                    {(payment === "Stripe" || payment === "PayPal") && <p className="mt-3 text-sm text-muted-foreground">You'll confirm payment with {payment} after placing your order.</p>}
+                    {payment === "Wire / Invoice" && <p className="mt-3 text-sm text-muted-foreground">Bank details are sent with your confirmation email.</p>}
+                    <p className="mt-2 text-xs text-muted-foreground">Payment is simulated in this preview — no money is taken.</p></section>
+                  {checkoutError && <p className="text-sm text-destructive" role="alert">{checkoutError}</p>}
                   <PriceSummary subtotal={subtotal} volume={volumeSavings} promo={promoSavings} shipping={shipping} tax={tax} total={total} currency={data.settings.currency} />
                   <Button type="submit" className="w-full">Place order · {money(total, data.settings.currency)}</Button><Button type="button" variant="ghost" className="w-full" onClick={() => setCheckout(false)}>Return to bag</Button>
                 </form>}
@@ -162,7 +183,7 @@ export function StoreHeader() {
           </Sheet>
         </div>
       </div>
-      <nav className="store-nav" aria-label="Collections"><Link to="/" className="store-nav__link">Discover</Link>{data.categories.map((category) => <Link key={category.id} to="/collection/$category" params={{ category: category.id }} className="store-nav__link">{category.name}</Link>)}</nav>
+      {activeCategory && <nav className="store-nav" aria-label="Collections"><Link to="/" className="store-nav__link">All collections</Link>{data.categories.map((category) => <Link key={category.id} to="/collection/$category" params={{ category: category.id }} className={category.id === activeCategory ? "store-nav__link is-active" : "store-nav__link"} aria-current={category.id === activeCategory ? "page" : undefined}>{category.name}</Link>)}</nav>}
     </header>
   );
 }

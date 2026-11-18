@@ -42,7 +42,8 @@ export type Order = {
   tax: number;
   total: number;
   promoCode?: string;
-  payment: "Credit Card" | "Wire / Invoice";
+  payment: string;
+  accountId?: string;
 };
 export type StoreData = {
   categories: Category[];
