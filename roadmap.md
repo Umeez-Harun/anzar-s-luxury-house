@@ -1,7 +1,8 @@
 # Anzar's storefront roadmap
 
-- [ ] Build local-first catalog, basket, checkout, orders, and discounts.
-- [ ] Create the category-first storefront and separate owner management portal.
-- [ ] Add tests for the automatic 10+ volume discount.
-- [ ] Verify the shopping flow, preview diagnostics, and all route metadata.
-- [ ] Commit the completed changes.
+- [x] Build local-first catalog, basket, checkout, orders, and discounts.
+- [x] Create the category-first storefront and separate owner management portal.
+- [x] Add tests for the automatic 10+ volume discount.
+- [ ] Match sign-in, sign-up, catalog, variant, image, category, coupon, store settings, and checkout forms to the supplied DTOs.
+- [ ] Verify decimal amounts, integer stock, contextual product IDs, and delivery-specific address data.
+- [ ] Run the focused tests, verify the shopping and owner flows, inspect preview diagnostics, and commit.
