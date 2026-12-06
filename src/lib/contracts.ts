@@ -7,7 +7,7 @@ export type UserAddRequest = {
   firstName: string;
   lastName: string;
   email: string;
-  role: string;
+  role: "Customer";
   password: string;
   confirmPassword: string;
 };
@@ -55,7 +55,7 @@ export type AddressAddRequest = {
   country: string;
 };
 
-export type DeliveryMethod = "Store" | "Pick-up" | "delivery";
+export type DeliveryMethod = "In Store Pick-up" | "delivery";
 
 export type OrderAddRequest = {
   coupon: string | null;
@@ -76,29 +76,91 @@ export type StoreAddRequest = {
   shippingOutsideCountry: number;
 };
 
+export const DELIVERY_COUNTRIES = ["Uganda", "Tanzania", "Ethiopia", "Somalia"] as const;
+export type DeliveryDestination = "Mombasa" | "Other in Kenya" | "Outside Kenya";
+
+export function buildSignInRequest(email: string, password: string): SignInRequest {
+  return { email: email.trim().toLowerCase(), password };
+}
+
+export function buildUserAddRequest(input: Omit<UserAddRequest, "role">): UserAddRequest {
+  return {
+    firstName: input.firstName.trim(),
+    lastName: input.lastName.trim(),
+    email: input.email.trim().toLowerCase(),
+    role: "Customer",
+    password: input.password,
+    confirmPassword: input.confirmPassword,
+  };
+}
+
+export function buildProductAddRequest(input: ProductAddRequest): ProductAddRequest {
+  return {
+    Name: input.Name.trim(),
+    Description: input.Description.trim(),
+    unitPrice: Number(input.unitPrice),
+    wholeSalePrice: Number(input.wholeSalePrice),
+    categoryID: input.categoryID,
+  };
+}
+
 export function buildVariantAddRequest(
   productID: string,
   size: string,
   color: string,
   stock: number,
 ): VariantAddRequest {
-  return { productID, size: size.trim(), color: color.trim(), stock: Math.trunc(stock) };
+  return { productID, size: size.trim(), color: color.trim(), stock: Math.max(0, Math.trunc(stock)) };
 }
 
-export function buildImageAddRequest(
-  productID: string,
-  image: File,
-  isPrimary: boolean,
-): ImageAddRequest {
+export function buildCategoryAddRequest(input: CategoryAddRequest): CategoryAddRequest {
+  return { Name: input.Name.trim(), Description: input.Description.trim() };
+}
+
+export function buildCouponAddRequest(input: CouponAddRequest): CouponAddRequest {
+  return {
+    discountType: input.discountType,
+    expiry: input.expiry,
+    MinOrderAmount: Number(input.MinOrderAmount),
+    discountValue: Number(input.discountValue),
+    maxDiscountAmount: Number(input.maxDiscountAmount),
+  };
+}
+
+export function buildImageAddRequest(productID: string, image: File, isPrimary: boolean): ImageAddRequest {
   return { productID, image, isPrimary };
 }
 
-export function buildOrderAddRequest(input: OrderAddRequest): OrderAddRequest {
+export function buildOrderAddRequest(input: Omit<OrderAddRequest, "addressAddRequest" | "addressID"> & Partial<Pick<OrderAddRequest, "addressAddRequest" | "addressID">>): OrderAddRequest {
   return {
     coupon: input.coupon,
     guestEmail: input.guestEmail,
     DeliveryMethod: input.DeliveryMethod,
-    addressID: input.addressID,
-    addressAddRequest: input.addressAddRequest,
+    addressID: input.addressID ?? null,
+    addressAddRequest: input.DeliveryMethod === "delivery" ? input.addressAddRequest ?? null : null,
   };
+}
+
+export function buildStoreAddRequest(input: StoreAddRequest): StoreAddRequest {
+  return {
+    storeName: input.storeName.trim(),
+    email: input.email.trim().toLowerCase(),
+    phoneNo: input.phoneNo.trim(),
+    country: input.country.trim(),
+    city: input.city.trim(),
+    shippingWithinCity: Number(input.shippingWithinCity),
+    shippingWithinCountry: Number(input.shippingWithinCountry),
+    shippingOutsideCountry: Number(input.shippingOutsideCountry),
+  };
+}
+
+export function deliveryShippingAmount(
+  method: DeliveryMethod,
+  destination: DeliveryDestination,
+  settings: Pick<StoreAddRequest, "shippingWithinCity" | "shippingWithinCountry" | "shippingOutsideCountry">,
+) {
+  if (method === "In Store Pick-up") return 0;
+  if (destination === "Mombasa") return settings.shippingWithinCity;
+  if (destination === "Other in Kenya") return settings.shippingWithinCountry;
+  return settings.shippingOutsideCountry;
 }
