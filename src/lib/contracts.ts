@@ -127,6 +127,17 @@ export function buildCouponAddRequest(input: CouponAddRequest): CouponAddRequest
   };
 }
 
+export function buildAddressAddRequest(input: AddressAddRequest): AddressAddRequest {
+  return {
+    fullname: input.fullname.trim(),
+    phoneno: input.phoneno.trim(),
+    street: input.street.trim(),
+    city: input.city.trim(),
+    postalCode: input.postalCode?.trim() || null,
+    country: input.country.trim(),
+  };
+}
+
 export function buildImageAddRequest(productID: string, image: File, isPrimary: boolean): ImageAddRequest {
   return { productID, image, isPrimary };
 }
