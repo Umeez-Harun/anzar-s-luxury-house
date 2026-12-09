@@ -64,6 +64,7 @@ function AdminPage({ onLock }: { onLock: () => void }) {
   const [categoryName, setCategoryName] = useState("");
   const [categoryDescription, setCategoryDescription] = useState("");
   const [promoDraft, setPromoDraft] = useState<Partial<CouponAddRequest>>({ discountType: "Percentage", discountValue: 10, MinOrderAmount: 0, maxDiscountAmount: 0, expiry: "2027-12-31" });
+  const [couponCode, setCouponCode] = useState("");
   const [search, setSearch] = useState("");
 
   const revenue = data.orders.reduce((sum, order) => sum + order.total, 0);
@@ -115,7 +116,7 @@ function AdminPage({ onLock }: { onLock: () => void }) {
       discountValue: Number(promoDraft.discountValue ?? 0),
       maxDiscountAmount: Number(promoDraft.maxDiscountAmount ?? 0),
     });
-    const code = promoDraft.code?.trim().toUpperCase();
+    const code = couponCode.trim().toUpperCase();
     if (!code || request.discountValue <= 0 || data.promos.some((item) => item.code.toLowerCase() === code.toLowerCase())) return;
     const promo: Promo = {
       id: `promo-${Date.now()}`,
@@ -131,6 +132,7 @@ function AdminPage({ onLock }: { onLock: () => void }) {
     };
     setData((previous) => ({ ...previous, promos: [promo, ...previous.promos] }));
     setPromoDraft({ discountType: "Percentage", discountValue: 10, MinOrderAmount: 0, maxDiscountAmount: 0, expiry: "2027-12-31" });
+    setCouponCode("");
   }
 
   return <div className="admin-shell"><aside className="admin-sidebar"><Link to="/" className="admin-brand">ANZAR'S<span>THE ATELIER</span></Link><div className="admin-sidebar__rule" /><p className="eyebrow">MANAGEMENT</p><nav className="admin-nav">{navItems.map(({ value, label, icon: Icon }) => <button key={value} className={tab === value ? "admin-nav__item is-active" : "admin-nav__item"} onClick={() => { setTab(value); setSearch(""); }}><Icon /><span>{label}</span>{value === "orders" && data.orders.filter((order) => order.status === "Pending").length > 0 && <small>{data.orders.filter((order) => order.status === "Pending").length}</small>}</button>)}</nav><div className="admin-sidebar__bottom"><span className="admin-live"><i /> LOCAL STORE</span><button className="admin-back-link" onClick={onLock}><Lock /> Lock atelier</button><Link to="/" className="admin-back-link"><ArrowLeft /> Return to storefront</Link></div></aside>
