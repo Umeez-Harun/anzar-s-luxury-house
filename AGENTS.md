@@ -33,3 +33,4 @@ use the editor.
 - Keep storefront data and commerce interactions in browser-local persistence with pure shared domain helpers, because this application must run without hosted services or external APIs.
 - Keep customer-facing shopping routes separate from the owner management route, because owner operations are not part of customer account flows.
 - Keep backend request DTO types and pure request builders in `src/lib/contracts.ts`, so forms can match the API contract before any network service is connected.
+- Store product variants and uploaded image previews within `StoreData` and persist them through the existing browser-local store, because catalog management must remain available without hosted services.

@@ -1,3 +1,5 @@
+import { buildUserAddRequest, type SignInRequest, type UserAddRequest } from "@/lib/contracts";
+
 export type Account = { id: string; name: string; email: string; passwordHash: string; createdAt: string };
 export const ACCOUNTS_KEY = "anzars-accounts-v1";
 export const SESSION_KEY = "anzars-session-v1";

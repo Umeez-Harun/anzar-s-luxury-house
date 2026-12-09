@@ -8,7 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { effectivePrice, lineSubtotal, promoDiscountTotal, validPromo, volumeDiscountTotal, type Order, type Promo } from "@/lib/store";
 import { useStore } from "@/components/StoreProvider";
-import { cardNumberValid, currentAccount, isValidEmail, PAYMENT_METHODS, type Account, type PaymentMethod } from "@/lib/accounts";
+import { currentAccount, isValidEmail, type Account } from "@/lib/accounts";
+import { buildAddressAddRequest, buildOrderAddRequest, deliveryShippingAmount, type DeliveryDestination, type DeliveryMethod } from "@/lib/contracts";
 
 const money = (amount: number, currency = "USD") => new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
 
@@ -24,12 +25,10 @@ export function StoreHeader() {
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [postal, setPostal] = useState("");
-  const [country, setCountry] = useState("");
-  const [payment, setPayment] = useState<PaymentMethod>("Credit / Debit Card");
-  const [cardName, setCardName] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCvc, setCardCvc] = useState("");
+  const [country, setCountry] = useState("Uganda");
+  const [phone, setPhone] = useState("");
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>("delivery");
+  const [destination, setDestination] = useState<DeliveryDestination>("Mombasa");
   const [checkoutError, setCheckoutError] = useState("");
   const [confirmedEmail, setConfirmedEmail] = useState("");
   const [account, setAccount] = useState<Account | null>(null);
@@ -43,7 +42,7 @@ export function StoreHeader() {
   const subtotal = lineSubtotal(cart, data.products);
   const volumeSavings = volumeDiscountTotal(cart, data.products);
   const promoSavings = promoDiscountTotal(subtotal - volumeSavings, promo);
-  const shipping = cart.length ? data.settings.shippingFee : 0;
+  const shipping = cart.length ? deliveryShippingAmount(deliveryMethod, destination, data.settings) : 0;
   const tax = Math.max(0, (subtotal - volumeSavings - promoSavings) * 0.08);
   const total = subtotal - volumeSavings - promoSavings + shipping + tax;
 
@@ -101,18 +100,36 @@ export function StoreHeader() {
     event.preventDefault();
     if (!cart.length) return;
     setCheckoutError("");
-    if (!isValidEmail(email)) { setCheckoutError("Please enter a valid email — your confirmation is sent there."); return; }
-    if (payment === "Credit / Debit Card") {
-      if (!cardName.trim() || !cardNumberValid(cardNumber) || !/^(0[1-9]|1[0-2])\/\d{2}$/.test(cardExpiry.trim()) || !/^\d{3,4}$/.test(cardCvc.trim())) { setCheckoutError("Please check your card details."); return; }
+    if (!isValidEmail(email)) { setCheckoutError("Please enter a valid email address for your order confirmation."); return; }
+    if (deliveryMethod === "delivery" && (!name.trim() || !phone.trim() || !address.trim() || (destination !== "Mombasa" && !city.trim()) || (destination === "Outside Kenya" && !country))) {
+      setCheckoutError("Please complete the delivery details.");
+      return;
     }
+    const addressAddRequest = deliveryMethod === "delivery"
+      ? buildAddressAddRequest({
+          fullname: name,
+          phoneno: phone,
+          street: address,
+          city: destination === "Mombasa" ? "Mombasa" : city,
+          postalCode: postal,
+          country: destination === "Outside Kenya" ? country : "Kenya",
+        })
+      : null;
+    const request = buildOrderAddRequest({
+      coupon: promo?.code ?? null,
+      guestEmail: account ? null : email.trim().toLowerCase(),
+      DeliveryMethod: deliveryMethod,
+      addressID: null,
+      addressAddRequest,
+    });
     const order: Order = {
       id: `AZ-${Date.now().toString().slice(-7)}`,
       createdAt: new Date().toISOString(),
       status: "Pending",
       email: email.trim().toLowerCase(),
-      name,
+      name: addressAddRequest?.fullname ?? account?.name ?? "In-store pickup",
       ...(account ? { accountId: account.id } : {}),
-      address: `${address}, ${city}, ${postal}, ${country}`,
+      address: addressAddRequest ? `${addressAddRequest.street}, ${addressAddRequest.city}, ${addressAddRequest.country}` : "In Store Pick-up",
       items: cart.flatMap((line) => {
         const product = data.products.find((item) => item.id === line.productId);
         return product ? [{ productId: product.id, name: product.name, quantity: line.quantity, unitPrice: effectivePrice(product) }] : [];
@@ -123,8 +140,8 @@ export function StoreHeader() {
       shipping,
       tax,
       total,
-      ...(promo ? { promoCode: promo.code } : {}),
-      payment: payment === "Credit / Debit Card" ? `Card ···· ${cardNumber.replace(/\s+/g, "").slice(-4)}` : payment,
+      ...(request.coupon ? { promoCode: request.coupon } : {}),
+      payment: "Paystack · pending",
     };
     setData((previous) => ({
       ...previous,
@@ -136,14 +153,13 @@ export function StoreHeader() {
       }),
     }));
     try {
-      window.localStorage.setItem("anzars-customer-details", JSON.stringify({ email, name, address, city, postal, country }));
+      window.localStorage.setItem("anzars-customer-details", JSON.stringify({ email, name, phone, address, city, postal, country, deliveryMethod, destination }));
     } catch { /* customer details stay in the current session */ }
     setCart([]);
     setPromo(undefined);
-    setCardNumber(""); setCardCvc(""); setCardExpiry("");
     setConfirmedEmail(order.email);
     setOrderComplete(order.id);
-    toast.success("Your order has been placed.");
+    toast.success("Your order details have been saved.");
   }
 
   return (
@@ -168,12 +184,14 @@ export function StoreHeader() {
                   {cart.length > 0 && <><div className="mt-7 border-t border-border pt-5"><Label htmlFor="promo-code">A private offer</Label><div className="mt-2 flex gap-2"><Input id="promo-code" placeholder="Enter code" value={promoCode} onChange={(event) => setPromoCode(event.target.value)} /><Button variant="outline" onClick={applyPromo}>Apply</Button></div>{promoMessage && <p className={`mt-2 text-sm ${promo ? "text-foreground" : "text-destructive"}`}>{promoMessage}</p>}</div><PriceSummary subtotal={subtotal} volume={volumeSavings} promo={promoSavings} shipping={shipping} tax={tax} total={total} currency={data.settings.currency} /><Button className="mt-5 w-full" onClick={() => setCheckout(true)}>Continue to checkout <ArrowRight /></Button></>}
                 </> : <form className="mt-7 space-y-5" onSubmit={placeOrder}>
                   <section><p className="eyebrow mb-3">01 — CONTACT</p><Label htmlFor="checkout-email">Email address</Label><Input id="checkout-email" type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></section>
-                  <section className="space-y-3"><p className="eyebrow mb-3">02 — DELIVERY</p><div><Label htmlFor="checkout-name">Full name</Label><Input id="checkout-name" required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></div><div><Label htmlFor="checkout-address">Street address</Label><Input id="checkout-address" required autoComplete="street-address" value={address} onChange={(event) => setAddress(event.target.value)} /></div><div className="grid grid-cols-2 gap-3"><div><Label htmlFor="checkout-city">City</Label><Input id="checkout-city" required autoComplete="address-level2" value={city} onChange={(event) => setCity(event.target.value)} /></div><div><Label htmlFor="checkout-postal">Postal code</Label><Input id="checkout-postal" required autoComplete="postal-code" value={postal} onChange={(event) => setPostal(event.target.value)} /></div></div><div><Label htmlFor="checkout-country">Country</Label><Input id="checkout-country" required autoComplete="country-name" value={country} onChange={(event) => setCountry(event.target.value)} /></div></section>
-                  <section><p className="eyebrow mb-3">03 — PAYMENT</p><div className="payment-options" role="radiogroup" aria-label="Payment method">{PAYMENT_METHODS.map((method) => <button key={method} type="button" role="radio" aria-checked={payment === method} className={payment === method ? "payment-option is-active" : "payment-option"} onClick={() => setPayment(method)}><span className="payment-option__dot" /><span>{method}</span></button>)}</div>
-                    {payment === "Credit / Debit Card" && <div className="mt-4 space-y-3"><div><Label htmlFor="card-name">Name on card</Label><Input id="card-name" autoComplete="cc-name" value={cardName} onChange={(event) => setCardName(event.target.value)} /></div><div><Label htmlFor="card-number">Card number</Label><Input id="card-number" inputMode="numeric" autoComplete="cc-number" placeholder="1234 5678 9012 3456" value={cardNumber} onChange={(event) => setCardNumber(event.target.value.replace(/[^\d ]/g, "").slice(0, 23))} /></div><div className="grid grid-cols-2 gap-3"><div><Label htmlFor="card-expiry">Expiry (MM/YY)</Label><Input id="card-expiry" autoComplete="cc-exp" placeholder="08/29" value={cardExpiry} onChange={(event) => setCardExpiry(event.target.value.slice(0, 5))} /></div><div><Label htmlFor="card-cvc">Security code</Label><Input id="card-cvc" inputMode="numeric" autoComplete="cc-csc" value={cardCvc} onChange={(event) => setCardCvc(event.target.value.replace(/\D/g, "").slice(0, 4))} /></div></div></div>}
-                    {(payment === "Stripe" || payment === "PayPal") && <p className="mt-3 text-sm text-muted-foreground">You'll confirm payment with {payment} after placing your order.</p>}
-                    {payment === "Wire / Invoice" && <p className="mt-3 text-sm text-muted-foreground">Bank details are sent with your confirmation email.</p>}
-                    <p className="mt-2 text-xs text-muted-foreground">Payment is simulated in this preview — no money is taken.</p></section>
+                  <section className="space-y-3"><p className="eyebrow mb-3">02 — FULFILLMENT</p><div><Label htmlFor="checkout-delivery-method">Delivery method</Label><select id="checkout-delivery-method" className="checkout-select" value={deliveryMethod} onChange={(event) => setDeliveryMethod(event.target.value as DeliveryMethod)}><option value="In Store Pick-up">In Store Pick-up</option><option value="delivery">Delivery</option></select></div>
+                    {deliveryMethod === "delivery" && <><div><Label htmlFor="checkout-destination">Delivery destination</Label><select id="checkout-destination" className="checkout-select" value={destination} onChange={(event) => setDestination(event.target.value as DeliveryDestination)}><option value="Mombasa">Mombasa</option><option value="Other in Kenya">Other in Kenya</option><option value="Outside Kenya">Outside Kenya</option></select></div>
+                      {destination === "Outside Kenya" && <div><Label htmlFor="checkout-country">Country</Label><select id="checkout-country" className="checkout-select" value={country} onChange={(event) => setCountry(event.target.value)}><option value="Uganda">Uganda</option><option value="Tanzania">Tanzania</option><option value="Ethiopia">Ethiopia</option><option value="Somalia">Somalia</option></select></div>}
+                      <div><Label htmlFor="checkout-name">Recipient full name</Label><Input id="checkout-name" required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></div><div><Label htmlFor="checkout-phone">Phone number</Label><Input id="checkout-phone" type="tel" required autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} /></div><div><Label htmlFor="checkout-address">Street address</Label><Input id="checkout-address" required autoComplete="street-address" value={address} onChange={(event) => setAddress(event.target.value)} /></div>
+                      {destination !== "Mombasa" && <div><Label htmlFor="checkout-city">City</Label><Input id="checkout-city" required autoComplete="address-level2" value={city} onChange={(event) => setCity(event.target.value)} /></div>}
+                      <div><Label htmlFor="checkout-postal">Postal code <span className="text-muted-foreground">(optional)</span></Label><Input id="checkout-postal" autoComplete="postal-code" value={postal} onChange={(event) => setPostal(event.target.value)} /></div></>}
+                  </section>
+                  <section><p className="eyebrow mb-3">03 — PAYMENT</p><div className="rounded border border-border bg-muted/40 p-4"><p className="font-medium">Paystack</p><p className="mt-1 text-sm text-muted-foreground">Payment is completed on Paystack. Card details are not collected here.</p></div></section>
                   {checkoutError && <p className="text-sm text-destructive" role="alert">{checkoutError}</p>}
                   <PriceSummary subtotal={subtotal} volume={volumeSavings} promo={promoSavings} shipping={shipping} tax={tax} total={total} currency={data.settings.currency} />
                   <Button type="submit" className="w-full">Place order · {money(total, data.settings.currency)}</Button><Button type="button" variant="ghost" className="w-full" onClick={() => setCheckout(false)}>Return to bag</Button>

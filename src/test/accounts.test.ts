@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cardNumberValid, isValidEmail, passwordProblem } from "@/lib/accounts";
+import { isValidEmail, passwordProblem } from "@/lib/accounts";
+import { buildUserAddRequest } from "@/lib/contracts";
 
 describe("order email", () => {
   it("accepts a proper email", () => expect(isValidEmail("client@anzars.com")).toBe(true));
@@ -11,7 +12,9 @@ describe("account passwords", () => {
   it("accepts a letter-and-number password of 8+", () => expect(passwordProblem("atelier2026")).toBe(""));
 });
 
-describe("debit / credit card numbers", () => {
-  it("accepts a valid test card", () => expect(cardNumberValid("4242 4242 4242 4242")).toBe(true));
-  it("rejects a mistyped card", () => expect(cardNumberValid("4242 4242 4242 4241")).toBe(false));
+describe("public sign-up request", () => {
+  it("always submits the fixed Customer role", () => {
+    const request = buildUserAddRequest({ firstName: "Amina", lastName: "Hassan", email: "amina@example.com", password: "atelier2026", confirmPassword: "atelier2026" });
+    expect(request.role).toBe("Customer");
+  });
 });
