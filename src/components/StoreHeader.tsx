@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   ShoppingBag,
@@ -24,83 +25,122 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import jewelleryImage from "@/assets/category-jewellery.jpg";
+import { isValidEmail } from "@/lib/accounts";
+import { errorMessage } from "@/lib/api/client";
+import { cartApi, couponApi, orderApi } from "@/lib/api/endpoints";
 import {
-  effectivePrice,
+  displayName,
+  queryKeys,
+  useAddresses,
+  useCart,
+  useCartLines,
+  useCategories,
+  useMe,
+  useSettings,
+  type CartLine,
+} from "@/lib/api/queries";
+import {
+  DeliveryMethodValue,
+  type AddressResponse,
+  type CouponResponse,
+  type DeliveryMethod,
+} from "@/lib/api/types";
+import {
+  categoryName,
+  couponDiscountEstimate,
+  formatMoney as money,
   lineSubtotal,
-  promoDiscountTotal,
-  validPromo,
-  volumeDiscountTotal,
-  type Order,
-  type Promo,
-} from "@/lib/store";
-import { useStore } from "@/components/StoreProvider";
-import { currentAccount, isValidEmail, type Account } from "@/lib/accounts";
+  shortId,
+  variantLabel,
+} from "@/lib/catalog";
 import {
   buildAddressAddRequest,
   buildOrderAddRequest,
   DELIVERY_COUNTRIES,
   deliveryShippingAmount,
+  isValidPhone,
   type DeliveryDestination,
-  type DeliveryMethod,
 } from "@/lib/contracts";
 
-const money = (amount: number, currency = "USD") =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(
-    amount,
-  );
+const NO_SHIPPING = { shippingWithinCity: 0, shippingWithinCountry: 0, shippingOutsideCountry: 0 };
+
+function destinationFor(address: AddressResponse): {
+  destination: DeliveryDestination;
+  country: string;
+} {
+  const country = address.country?.trim() ?? "";
+  if (country.toLowerCase() === "kenya" || !country) {
+    return {
+      destination: address.city?.trim().toLowerCase() === "mombasa" ? "Mombasa" : "Other in Kenya",
+      country: DELIVERY_COUNTRIES[0],
+    };
+  }
+  return { destination: "Outside Kenya", country };
+}
 
 export function StoreHeader() {
-  const { data, cart, setCart, setData } = useStore();
-  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { data: me } = useMe();
+  const { data: settings } = useSettings();
+  const { data: categories } = useCategories();
+  const cartQuery = useCart();
+  const { lines, isLoading: bagLoading, error: bagError } = useCartLines(jewelleryImage);
+
   const [checkout, setCheckout] = useState(false);
   const [promoCode, setPromoCode] = useState("");
-  const [promo, setPromo] = useState<Promo | undefined>();
+  const [promo, setPromo] = useState<CouponResponse | undefined>();
   const [promoMessage, setPromoMessage] = useState("");
+  const [promoChecking, setPromoChecking] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [postal, setPostal] = useState("");
-  const [country, setCountry] = useState("Uganda");
+  const [country, setCountry] = useState<string>(DELIVERY_COUNTRIES[0]);
   const [phone, setPhone] = useState("");
-  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>("delivery");
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>(
+    DeliveryMethodValue.Delivery,
+  );
   const [destination, setDestination] = useState<DeliveryDestination>("Mombasa");
+  const [savedAddressID, setSavedAddressID] = useState<string | null>(null);
+  const [addressTouched, setAddressTouched] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [confirmedEmail, setConfirmedEmail] = useState("");
-  const [account, setAccount] = useState<Account | null>(null);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const activeCategory = pathname.startsWith("/collection/")
     ? decodeURIComponent(pathname.split("/")[2] ?? "")
     : "";
   const [orderComplete, setOrderComplete] = useState("");
-  const [removedLine, setRemovedLine] = useState<{ productId: string; quantity: number } | null>(
-    null,
-  );
+  const [removedLine, setRemovedLine] = useState<CartLine | null>(null);
   const [bagOpen, setBagOpen] = useState(false);
 
-  const count = cart.reduce((sum, line) => sum + line.quantity, 0);
-  const subtotal = lineSubtotal(cart, data.products);
-  const volumeSavings = volumeDiscountTotal(cart, data.products);
-  const promoSavings = promoDiscountTotal(subtotal - volumeSavings, promo);
-  const shipping = cart.length
-    ? deliveryShippingAmount(deliveryMethod, destination, data.settings)
+  // Saved addresses are requested only for a signed-in client who has opened checkout.
+  const signedIn = Boolean(me);
+  const addresses = useAddresses(signedIn && bagOpen && checkout);
+
+  const count = (cartQuery.data?.items ?? []).reduce((sum, item) => sum + item.quantity, 0);
+  const subtotal = lineSubtotal(lines);
+  const shipping = lines.length
+    ? deliveryShippingAmount(deliveryMethod, destination, settings ?? NO_SHIPPING)
     : 0;
-  const tax = Math.max(0, (subtotal - volumeSavings - promoSavings) * 0.08);
-  const total = subtotal - volumeSavings - promoSavings + shipping + tax;
+  const promoSavings = promo ? couponDiscountEstimate(promo, subtotal, shipping) : 0;
+  const total = Math.max(0, subtotal - promoSavings + shipping);
+  const isDelivery = deliveryMethod === DeliveryMethodValue.Delivery;
 
   useEffect(() => {
-    const sync = () => {
-      const signedIn = currentAccount();
-      setAccount(signedIn);
-      if (signedIn) {
-        setEmail((value) => value || signedIn.email);
-        setName((value) => value || signedIn.name);
-      }
-    };
-    sync();
-    window.addEventListener("anzars:session", sync);
-    return () => window.removeEventListener("anzars:session", sync);
-  }, []);
+    if (!me) return;
+    if (me.email) setEmail((value) => value || (me.email ?? ""));
+    if (me.name) setName((value) => value || (me.name ?? ""));
+  }, [me]);
+
+  // Prefill the delivery details from the first saved address, unless the client already typed.
+  useEffect(() => {
+    const first = addresses.data?.[0];
+    if (!first || addressTouched || savedAddressID) return;
+    applySavedAddress(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addresses.data]);
 
   useEffect(() => {
     const openBag = (event: Event) => {
@@ -113,46 +153,113 @@ export function StoreHeader() {
     return () => window.removeEventListener("anzars:open-bag", openBag);
   }, []);
 
-  function quantityChange(productId: string, amount: number) {
-    const product = data.products.find((item) => item.id === productId);
-    setCart((previous) => {
-      const current = previous.find((line) => line.productId === productId);
-      const nextQuantity = (current?.quantity ?? 0) + amount;
-      if (product && nextQuantity > product.stock) {
-        toast.error("There are not enough pieces in stock.");
-        return previous;
-      }
-      return nextQuantity <= 0
-        ? previous.filter((line) => line.productId !== productId)
-        : current
-          ? previous.map((line) =>
-              line.productId === productId ? { ...line, quantity: nextQuantity } : line,
-            )
-          : [...previous, { productId, quantity: nextQuantity }];
-    });
+  function applySavedAddress(saved: AddressResponse) {
+    const place = destinationFor(saved);
+    setSavedAddressID(saved.id);
+    setName(saved.fullName ?? "");
+    setPhone(saved.phoneNo ?? "");
+    setAddress(saved.street ?? "");
+    setCity(saved.city ?? "");
+    setPostal(saved.postalCode ?? "");
+    setDestination(place.destination);
+    setCountry(place.country);
   }
 
-  function applyPromo() {
-    const matched = validPromo(promoCode, data.promos);
-    if (!matched) {
-      setPromo(undefined);
-      setPromoMessage("That code isn't available. Check the code and try again.");
+  /** Any change to the delivery details means a new address is sent instead of the saved one. */
+  function editAddress<T>(setter: (value: T) => void) {
+    return (value: T) => {
+      setter(value);
+      setAddressTouched(true);
+      setSavedAddressID(null);
+    };
+  }
+
+  const cartChange = useMutation({
+    mutationFn: async ({ line, quantity }: { line: CartLine; quantity: number }) =>
+      quantity <= 0 ? cartApi.removeItem(line.itemID) : cartApi.setQuantity(line.itemID, quantity),
+    onSuccess: (cart) => queryClient.setQueryData(queryKeys.cart, cart),
+    onError: (error) => toast.error(errorMessage(error)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cart }),
+  });
+
+  const undoRemove = useMutation({
+    mutationFn: (line: CartLine) => cartApi.add(line.variantID, line.quantity),
+    onSuccess: (cart) => queryClient.setQueryData(queryKeys.cart, cart),
+    onError: (error) => toast.error(errorMessage(error)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cart }),
+  });
+
+  function quantityChange(line: CartLine, amount: number) {
+    const nextQuantity = line.quantity + amount;
+    if (line.variant && nextQuantity > line.variant.stock) {
+      toast.error("There are not enough pieces in stock.");
       return;
     }
-    setPromo(matched);
-    setPromoMessage(`${matched.code} applied`);
+    cartChange.mutate({ line, quantity: nextQuantity });
   }
+
+  async function applyPromo() {
+    const code = promoCode.trim();
+    if (!code) return;
+    setPromoChecking(true);
+    try {
+      const matches = await queryClient.fetchQuery({
+        queryKey: queryKeys.couponSearch(code.toLowerCase()),
+        queryFn: () => couponApi.search({ search: code, isActive: true, isExpired: false }),
+      });
+      const matched = matches.find(
+        (coupon) => coupon.isActive && coupon.code?.toLowerCase() === code.toLowerCase(),
+      );
+      if (!matched) {
+        setPromo(undefined);
+        setPromoMessage("That code isn't available. Check the code and try again.");
+        return;
+      }
+      setPromo(matched);
+      setPromoMessage(
+        subtotal < matched.minOrderAmount
+          ? `${matched.code} applies to orders of ${money(matched.minOrderAmount)} or more.`
+          : `${matched.code} applied`,
+      );
+    } catch (error) {
+      setPromo(undefined);
+      setPromoMessage(errorMessage(error, "We couldn't check that code. Please try again."));
+    } finally {
+      setPromoChecking(false);
+    }
+  }
+
+  const placeOrderMutation = useMutation({
+    mutationFn: orderApi.place,
+    onSuccess: (order) => {
+      queryClient.setQueryData(queryKeys.cart, null);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cart });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myOrders });
+      setPromo(undefined);
+      setPromoCode("");
+      setPromoMessage("");
+      if (order.paymentUrl) {
+        toast.success("Order placed. Taking you to Paystack to pay.");
+        window.location.assign(order.paymentUrl);
+        return;
+      }
+      setConfirmedEmail(email.trim().toLowerCase());
+      setOrderComplete(shortId(order.id));
+    },
+    onError: (error) => setCheckoutError(errorMessage(error)),
+  });
 
   function placeOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!cart.length) return;
+    if (!lines.length || placeOrderMutation.isPending) return;
     setCheckoutError("");
-    if (!isValidEmail(email)) {
+    if (!signedIn && !isValidEmail(email)) {
       setCheckoutError("Please enter a valid email address for your order confirmation.");
       return;
     }
     if (
-      deliveryMethod === "delivery" &&
+      isDelivery &&
+      !savedAddressID &&
       (!name.trim() ||
         !phone.trim() ||
         !address.trim() ||
@@ -162,93 +269,33 @@ export function StoreHeader() {
       setCheckoutError("Please complete the delivery details.");
       return;
     }
-    const addressAddRequest =
-      deliveryMethod === "delivery"
+    if (isDelivery && !savedAddressID && !isValidPhone(phone)) {
+      setCheckoutError("Enter the phone number with its country code, for example +254700000000.");
+      return;
+    }
+    const deliveryAddress =
+      isDelivery && !savedAddressID
         ? buildAddressAddRequest({
-            fullname: name,
-            phoneno: phone,
+            fullName: name,
+            phoneNo: phone,
             street: address,
             city: destination === "Mombasa" ? "Mombasa" : city,
             postalCode: postal,
             country: destination === "Outside Kenya" ? country : "Kenya",
           })
         : null;
-    const request = buildOrderAddRequest({
-      coupon: promo?.code ?? null,
-      guestEmail: account ? null : email.trim().toLowerCase(),
-      DeliveryMethod: deliveryMethod,
-      addressID: null,
-      addressAddRequest,
-    });
-    const order: Order = {
-      id: `AZ-${Date.now().toString().slice(-7)}`,
-      createdAt: new Date().toISOString(),
-      status: "Pending",
-      email: email.trim().toLowerCase(),
-      name: addressAddRequest?.fullname ?? account?.name ?? "In-store pickup",
-      ...(account ? { accountId: account.id } : {}),
-      address: addressAddRequest
-        ? `${addressAddRequest.street}, ${addressAddRequest.city}, ${addressAddRequest.country}`
-        : "In Store Pick-up",
-      items: cart.flatMap((line) => {
-        const product = data.products.find((item) => item.id === line.productId);
-        return product
-          ? [
-              {
-                productId: product.id,
-                name: product.name,
-                quantity: line.quantity,
-                unitPrice: effectivePrice(product),
-              },
-            ]
-          : [];
+    placeOrderMutation.mutate(
+      buildOrderAddRequest({
+        coupon: promo?.code ?? null,
+        guestEmail: signedIn ? null : email,
+        delivery: deliveryMethod,
+        addressID: savedAddressID,
+        address: deliveryAddress,
       }),
-      subtotal,
-      volumeDiscount: volumeSavings,
-      promoDiscount: promoSavings,
-      shipping,
-      tax,
-      total,
-      ...(request.coupon ? { promoCode: request.coupon } : {}),
-      payment: "Paystack · pending",
-    };
-    setData((previous) => ({
-      ...previous,
-      orders: [order, ...previous.orders],
-      promos: promo
-        ? previous.promos.map((item) =>
-            item.id === promo.id ? { ...item, used: item.used + 1 } : item,
-          )
-        : previous.promos,
-      products: previous.products.map((product) => {
-        const line = cart.find((item) => item.productId === product.id);
-        return line ? { ...product, stock: Math.max(0, product.stock - line.quantity) } : product;
-      }),
-    }));
-    try {
-      window.localStorage.setItem(
-        "anzars-customer-details",
-        JSON.stringify({
-          email,
-          name,
-          phone,
-          address,
-          city,
-          postal,
-          country,
-          deliveryMethod,
-          destination,
-        }),
-      );
-    } catch {
-      /* customer details stay in the current session */
-    }
-    setCart([]);
-    setPromo(undefined);
-    setConfirmedEmail(order.email);
-    setOrderComplete(order.id);
-    toast.success("Your order details have been saved.");
+    );
   }
+
+  const firstName = displayName(me).split(" ")[0];
 
   return (
     <header className="store-header">
@@ -259,14 +306,9 @@ export function StoreHeader() {
         <div className="store-header__edition">OBJECTS OF QUIET DISTINCTION</div>
         <div className="store-header__actions">
           <Button asChild variant="ghost" size="sm" className="header-action">
-            <Link
-              to="/account"
-              aria-label={account ? "Your account" : "Sign in or create an account"}
-            >
+            <Link to="/account" aria-label={me ? "Your account" : "Sign in or create an account"}>
               <UserRound />
-              <span className="hidden sm:inline">
-                {account ? account.name.split(" ")[0] : "Sign in"}
-              </span>
+              <span className="hidden sm:inline">{me ? firstName : "Sign in"}</span>
             </Link>
           </Button>
           <Sheet
@@ -300,9 +342,14 @@ export function StoreHeader() {
                   <p className="eyebrow">ORDER RECEIVED</p>
                   <SheetTitle className="mt-3 text-3xl">Thank you.</SheetTitle>
                   <SheetDescription className="mt-3 max-w-sm">
-                    Your order <strong>{orderComplete}</strong> is in our hands. A confirmation has
-                    been sent to <strong>{confirmedEmail}</strong>. You can follow it any time from
-                    your account.
+                    Your order <strong>{orderComplete}</strong> is in our hands
+                    {confirmedEmail ? (
+                      <>
+                        {" "}
+                        for <strong>{confirmedEmail}</strong>
+                      </>
+                    ) : null}
+                    . {signedIn ? "You can follow it any time from your account." : ""}
                   </SheetDescription>
                   <Button className="mt-7" onClick={() => setOrderComplete("")}>
                     Continue exploring
@@ -321,7 +368,24 @@ export function StoreHeader() {
                   {!checkout ? (
                     <>
                       <div className="mt-7 space-y-5">
-                        {cart.length === 0 ? (
+                        {bagLoading ? (
+                          <p className="py-16 text-center text-sm text-muted-foreground">
+                            Gathering your pieces…
+                          </p>
+                        ) : bagError ? (
+                          <div className="py-16 text-center">
+                            <p className="text-sm text-destructive" role="alert">
+                              {errorMessage(bagError, "We couldn't load your bag.")}
+                            </p>
+                            <Button
+                              variant="outline"
+                              className="mt-4"
+                              onClick={() => void cartQuery.refetch()}
+                            >
+                              Try again
+                            </Button>
+                          </div>
+                        ) : lines.length === 0 ? (
                           <div className="py-16 text-center">
                             <ShoppingBag className="mx-auto size-8 text-muted-foreground" />
                             <p className="mt-4 font-serif text-xl">Your bag is waiting.</p>
@@ -330,25 +394,24 @@ export function StoreHeader() {
                             </p>
                           </div>
                         ) : (
-                          cart.map((line) => {
-                            const product = data.products.find(
-                              (item) => item.id === line.productId,
-                            );
-                            if (!product) return null;
+                          lines.map((line) => {
+                            const label = line.product?.name ?? "Piece";
                             return (
-                              <div className="bag-line" key={line.productId}>
-                                <img src={product.image} alt="" />
+                              <div className="bag-line" key={line.itemID}>
+                                <img src={line.image} alt="" />
                                 <div className="min-w-0 flex-1">
-                                  <p className="font-medium">{product.name}</p>
+                                  <p className="font-medium">{label}</p>
                                   <p className="mt-1 text-sm text-muted-foreground">
-                                    {money(effectivePrice(product), data.settings.currency)}
+                                    {line.variant ? `${variantLabel(line.variant)} · ` : ""}
+                                    {money(line.unitPrice)}
                                   </p>
                                   <div className="mt-3 flex items-center gap-2">
                                     <Button
                                       variant="outline"
                                       size="icon"
-                                      aria-label={`Decrease ${product.name}`}
-                                      onClick={() => quantityChange(product.id, -1)}
+                                      aria-label={`Decrease ${label}`}
+                                      onClick={() => quantityChange(line, -1)}
+                                      disabled={cartChange.isPending}
                                     >
                                       <Minus />
                                     </Button>
@@ -356,9 +419,12 @@ export function StoreHeader() {
                                     <Button
                                       variant="outline"
                                       size="icon"
-                                      aria-label={`Increase ${product.name}`}
-                                      onClick={() => quantityChange(product.id, 1)}
-                                      disabled={line.quantity >= product.stock}
+                                      aria-label={`Increase ${label}`}
+                                      onClick={() => quantityChange(line, 1)}
+                                      disabled={
+                                        cartChange.isPending ||
+                                        (line.variant ? line.quantity >= line.variant.stock : false)
+                                      }
                                     >
                                       <Plus />
                                     </Button>
@@ -367,12 +433,11 @@ export function StoreHeader() {
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  aria-label={`Remove ${product.name}`}
+                                  aria-label={`Remove ${label}`}
+                                  disabled={cartChange.isPending}
                                   onClick={() => {
                                     setRemovedLine(line);
-                                    setCart((previous) =>
-                                      previous.filter((item) => item.productId !== line.productId),
-                                    );
+                                    cartChange.mutate({ line, quantity: 0 });
                                   }}
                                 >
                                   <Trash2 />
@@ -388,12 +453,9 @@ export function StoreHeader() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={undoRemove.isPending}
                             onClick={() => {
-                              const product = data.products.find(
-                                (item) => item.id === removedLine.productId,
-                              );
-                              if (product && product.stock >= removedLine.quantity)
-                                setCart((previous) => [...previous, removedLine]);
+                              undoRemove.mutate(removedLine);
                               setRemovedLine(null);
                             }}
                           >
@@ -409,7 +471,7 @@ export function StoreHeader() {
                           </Button>
                         </div>
                       )}
-                      {cart.length > 0 && (
+                      {lines.length > 0 && !bagLoading && (
                         <>
                           <div className="mt-7 border-t border-border pt-5">
                             <Label htmlFor="promo-code">A private offer</Label>
@@ -420,8 +482,12 @@ export function StoreHeader() {
                                 value={promoCode}
                                 onChange={(event) => setPromoCode(event.target.value)}
                               />
-                              <Button variant="outline" onClick={applyPromo}>
-                                Apply
+                              <Button
+                                variant="outline"
+                                onClick={() => void applyPromo()}
+                                disabled={promoChecking}
+                              >
+                                {promoChecking ? "Checking…" : "Apply"}
                               </Button>
                             </div>
                             {promoMessage && (
@@ -434,12 +500,9 @@ export function StoreHeader() {
                           </div>
                           <PriceSummary
                             subtotal={subtotal}
-                            volume={volumeSavings}
                             promo={promoSavings}
                             shipping={shipping}
-                            tax={tax}
                             total={total}
-                            currency={data.settings.currency}
                           />
                           <Button className="mt-5 w-full" onClick={() => setCheckout(true)}>
                             Continue to checkout <ArrowRight />
@@ -455,7 +518,8 @@ export function StoreHeader() {
                         <Input
                           id="checkout-email"
                           type="email"
-                          required
+                          required={!signedIn}
+                          readOnly={signedIn}
                           autoComplete="email"
                           value={email}
                           onChange={(event) => setEmail(event.target.value)}
@@ -472,32 +536,30 @@ export function StoreHeader() {
                           <Button
                             type="button"
                             variant="outline"
-                            className={`fulfillment-choice ${deliveryMethod === "In Store Pick-up" ? "is-selected" : ""}`}
-                            aria-pressed={deliveryMethod === "In Store Pick-up"}
-                            onClick={() => setDeliveryMethod("In Store Pick-up")}
+                            className={`fulfillment-choice ${!isDelivery ? "is-selected" : ""}`}
+                            aria-pressed={!isDelivery}
+                            onClick={() => setDeliveryMethod(DeliveryMethodValue.PickUp)}
                           >
                             <span className="fulfillment-choice__top">
                               <MapPin aria-hidden="true" />
-                              {deliveryMethod === "In Store Pick-up" && (
-                                <Check aria-hidden="true" />
-                              )}
+                              {!isDelivery && <Check aria-hidden="true" />}
                             </span>
                             <span className="fulfillment-choice__title">In Store Pick-up</span>
                             <span className="fulfillment-choice__detail">
-                              Collect in {data.settings.city}
+                              Collect in {settings?.city ?? "store"}
                             </span>
                             <span className="fulfillment-choice__meta">No delivery fee</span>
                           </Button>
                           <Button
                             type="button"
                             variant="outline"
-                            className={`fulfillment-choice ${deliveryMethod === "delivery" ? "is-selected" : ""}`}
-                            aria-pressed={deliveryMethod === "delivery"}
-                            onClick={() => setDeliveryMethod("delivery")}
+                            className={`fulfillment-choice ${isDelivery ? "is-selected" : ""}`}
+                            aria-pressed={isDelivery}
+                            onClick={() => setDeliveryMethod(DeliveryMethodValue.Delivery)}
                           >
                             <span className="fulfillment-choice__top">
                               <MapPin aria-hidden="true" />
-                              {deliveryMethod === "delivery" && <Check aria-hidden="true" />}
+                              {isDelivery && <Check aria-hidden="true" />}
                             </span>
                             <span className="fulfillment-choice__title">Delivery</span>
                             <span className="fulfillment-choice__detail">
@@ -508,7 +570,7 @@ export function StoreHeader() {
                             </span>
                           </Button>
                         </div>
-                        {deliveryMethod === "In Store Pick-up" ? (
+                        {!isDelivery ? (
                           <div className="pickup-location" aria-label="Pickup location">
                             <span className="pickup-location__icon">
                               <MapPin aria-hidden="true" />
@@ -516,20 +578,54 @@ export function StoreHeader() {
                             <div>
                               <p className="eyebrow">PICKUP LOCATION</p>
                               <p className="pickup-location__place">
-                                {data.settings.city}, {data.settings.country}
+                                {[settings?.city, settings?.country].filter(Boolean).join(", ") ||
+                                  "Our store"}
                               </p>
-                              {data.settings.phoneNo && (
+                              {settings?.phoneNo && (
                                 <a
                                   className="pickup-location__phone"
-                                  href={`tel:${data.settings.phoneNo}`}
+                                  href={`tel:${settings.phoneNo}`}
                                 >
-                                  {data.settings.phoneNo}
+                                  {settings.phoneNo}
                                 </a>
                               )}
                             </div>
                           </div>
                         ) : (
                           <>
+                            {signedIn && addresses.isLoading && (
+                              <p className="text-sm text-muted-foreground">
+                                Loading your saved addresses…
+                              </p>
+                            )}
+                            {signedIn && addresses.error && (
+                              <p className="text-sm text-muted-foreground">
+                                Your saved addresses couldn't be loaded; enter the details below.
+                              </p>
+                            )}
+                            {(addresses.data?.length ?? 0) > 1 && (
+                              <div>
+                                <Label>Saved addresses</Label>
+                                <div
+                                  className="country-options"
+                                  role="group"
+                                  aria-label="Saved addresses"
+                                >
+                                  {addresses.data?.map((saved) => (
+                                    <Button
+                                      key={saved.id}
+                                      type="button"
+                                      variant="outline"
+                                      className={`country-choice ${savedAddressID === saved.id ? "is-selected" : ""}`}
+                                      aria-pressed={savedAddressID === saved.id}
+                                      onClick={() => applySavedAddress(saved)}
+                                    >
+                                      {[saved.street, saved.city].filter(Boolean).join(", ")}
+                                    </Button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                             <div>
                               <Label>Delivery destination</Label>
                               <div
@@ -542,7 +638,7 @@ export function StoreHeader() {
                                   variant="outline"
                                   className={`destination-choice ${destination === "Mombasa" ? "is-selected" : ""}`}
                                   aria-pressed={destination === "Mombasa"}
-                                  onClick={() => setDestination("Mombasa")}
+                                  onClick={() => editAddress(setDestination)("Mombasa")}
                                 >
                                   <span className="destination-choice__title">Mombasa</span>
                                   <span className="destination-choice__detail">
@@ -554,7 +650,7 @@ export function StoreHeader() {
                                   variant="outline"
                                   className={`destination-choice ${destination === "Other in Kenya" ? "is-selected" : ""}`}
                                   aria-pressed={destination === "Other in Kenya"}
-                                  onClick={() => setDestination("Other in Kenya")}
+                                  onClick={() => editAddress(setDestination)("Other in Kenya")}
                                 >
                                   <span className="destination-choice__title">Other in Kenya</span>
                                   <span className="destination-choice__detail">
@@ -566,7 +662,7 @@ export function StoreHeader() {
                                   variant="outline"
                                   className={`destination-choice ${destination === "Outside Kenya" ? "is-selected" : ""}`}
                                   aria-pressed={destination === "Outside Kenya"}
-                                  onClick={() => setDestination("Outside Kenya")}
+                                  onClick={() => editAddress(setDestination)("Outside Kenya")}
                                 >
                                   <span className="destination-choice__title">Outside Kenya</span>
                                   <span className="destination-choice__detail">
@@ -590,7 +686,7 @@ export function StoreHeader() {
                                       variant="outline"
                                       className={`country-choice ${country === deliveryCountry ? "is-selected" : ""}`}
                                       aria-pressed={country === deliveryCountry}
-                                      onClick={() => setCountry(deliveryCountry)}
+                                      onClick={() => editAddress(setCountry)(deliveryCountry)}
                                     >
                                       {deliveryCountry}
                                     </Button>
@@ -603,9 +699,10 @@ export function StoreHeader() {
                               <Input
                                 id="checkout-name"
                                 required
+                                maxLength={100}
                                 autoComplete="name"
                                 value={name}
-                                onChange={(event) => setName(event.target.value)}
+                                onChange={(event) => editAddress(setName)(event.target.value)}
                               />
                             </div>
                             <div>
@@ -615,8 +712,9 @@ export function StoreHeader() {
                                 type="tel"
                                 required
                                 autoComplete="tel"
+                                placeholder="+254700000000"
                                 value={phone}
-                                onChange={(event) => setPhone(event.target.value)}
+                                onChange={(event) => editAddress(setPhone)(event.target.value)}
                               />
                             </div>
                             <div>
@@ -624,9 +722,10 @@ export function StoreHeader() {
                               <Input
                                 id="checkout-address"
                                 required
+                                maxLength={200}
                                 autoComplete="street-address"
                                 value={address}
-                                onChange={(event) => setAddress(event.target.value)}
+                                onChange={(event) => editAddress(setAddress)(event.target.value)}
                               />
                             </div>
                             {destination !== "Mombasa" && (
@@ -635,9 +734,10 @@ export function StoreHeader() {
                                 <Input
                                   id="checkout-city"
                                   required
+                                  maxLength={50}
                                   autoComplete="address-level2"
                                   value={city}
-                                  onChange={(event) => setCity(event.target.value)}
+                                  onChange={(event) => editAddress(setCity)(event.target.value)}
                                 />
                               </div>
                             )}
@@ -648,9 +748,10 @@ export function StoreHeader() {
                               </Label>
                               <Input
                                 id="checkout-postal"
+                                maxLength={50}
                                 autoComplete="postal-code"
                                 value={postal}
-                                onChange={(event) => setPostal(event.target.value)}
+                                onChange={(event) => editAddress(setPostal)(event.target.value)}
                               />
                             </div>
                           </>
@@ -672,15 +773,18 @@ export function StoreHeader() {
                       )}
                       <PriceSummary
                         subtotal={subtotal}
-                        volume={volumeSavings}
                         promo={promoSavings}
                         shipping={shipping}
-                        tax={tax}
                         total={total}
-                        currency={data.settings.currency}
                       />
-                      <Button type="submit" className="w-full">
-                        Place order · {money(total, data.settings.currency)}
+                      <Button
+                        type="submit"
+                        className="w-full"
+                        disabled={placeOrderMutation.isPending || !lines.length}
+                      >
+                        {placeOrderMutation.isPending
+                          ? "Placing your order…"
+                          : `Place order · ${money(total)}`}
                       </Button>
                       <Button
                         type="button"
@@ -703,7 +807,7 @@ export function StoreHeader() {
           <Link to="/" className="store-nav__link">
             All collections
           </Link>
-          {data.categories.map((category) => (
+          {(categories ?? []).map((category) => (
             <Link
               key={category.id}
               to="/collection/$category"
@@ -713,7 +817,7 @@ export function StoreHeader() {
               }
               aria-current={category.id === activeCategory ? "page" : undefined}
             >
-              {category.name}
+              {categoryName(category)}
             </Link>
           ))}
         </nav>
@@ -722,31 +826,24 @@ export function StoreHeader() {
   );
 }
 
+/** Bag totals are an estimate; the API computes the amount charged when the order is placed. */
 function PriceSummary({
   subtotal,
-  volume,
   promo,
   shipping,
-  tax,
   total,
-  currency,
 }: {
   subtotal: number;
-  volume: number;
   promo: number;
   shipping: number;
-  tax: number;
   total: number;
-  currency: string;
 }) {
   return (
     <div className="mt-6 space-y-2 border-t border-border pt-4 text-sm">
-      <SummaryLine label="Subtotal" value={money(subtotal, currency)} />
-      {volume > 0 && <SummaryLine label="Volume saving" value={`−${money(volume, currency)}`} />}
-      {promo > 0 && <SummaryLine label="Offer" value={`−${money(promo, currency)}`} />}
-      {shipping > 0 && <SummaryLine label="Shipping" value={money(shipping, currency)} />}
-      <SummaryLine label="Estimated tax" value={money(tax, currency)} />
-      <SummaryLine label="Total" value={money(total, currency)} strong />
+      <SummaryLine label="Subtotal" value={money(subtotal)} />
+      {promo > 0 && <SummaryLine label="Offer" value={`−${money(promo)}`} />}
+      {shipping > 0 && <SummaryLine label="Shipping" value={money(shipping)} />}
+      <SummaryLine label="Estimated total" value={money(total)} strong />
     </div>
   );
 }
@@ -772,6 +869,7 @@ function SummaryLine({
 
 export function StoreFooter() {
   const navigate = useNavigate();
+  const { data: settings } = useSettings();
   return (
     <footer className="store-footer">
       <Link to="/" className="footer-wordmark">
@@ -787,7 +885,7 @@ export function StoreFooter() {
         >
           Atelier access
         </button>
-        <a href="mailto:atelier@anzars.example">Contact</a>
+        <a href={`mailto:${settings?.email ?? "atelier@anzars.example"}`}>Contact</a>
       </div>
       <span>© {new Date().getFullYear()} Anzar's</span>
     </footer>

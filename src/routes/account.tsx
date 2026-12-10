@@ -1,13 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
-import { useStore } from "@/components/StoreProvider";
-import { currentAccount, registerAccount, signIn, signOut, type Account } from "@/lib/accounts";
-import { buildSignInRequest } from "@/lib/contracts";
+import { isValidEmail, passwordProblem } from "@/lib/accounts";
+import { errorMessage } from "@/lib/api/client";
+import { authApi } from "@/lib/api/endpoints";
+import { displayName, resetSessionData, useMe, useMyOrders } from "@/lib/api/queries";
+import { formatMoney as money, orderDate, shortId } from "@/lib/catalog";
+import { buildSignInRequest, buildUserAddRequest } from "@/lib/contracts";
 
 export const Route = createFileRoute("/account")({
   head: () => ({
@@ -29,15 +33,11 @@ export const Route = createFileRoute("/account")({
   component: AccountPage,
 });
 
-const money = (amount: number, currency: string) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(
-    amount,
-  );
-
 function AccountPage() {
-  const { data } = useStore();
-  const [account, setAccount] = useState<Account | null>(null);
-  const [ready, setReady] = useState(false);
+  const queryClient = useQueryClient();
+  const meQuery = useMe();
+  const me = meQuery.data;
+  const ordersQuery = useMyOrders(Boolean(me));
   const [mode, setMode] = useState<"signin" | "register">("signin");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -46,37 +46,81 @@ function AccountPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    const sync = () => setAccount(currentAccount());
-    sync();
-    setReady(true);
-    window.addEventListener("anzars:session", sync);
-    return () => window.removeEventListener("anzars:session", sync);
-  }, []);
+  const [signingOut, setSigningOut] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     setError("");
-    const result =
-      mode === "register"
-        ? await registerAccount({ firstName, lastName, email, password, confirmPassword })
-        : await signIn(buildSignInRequest(email, password));
-    setBusy(false);
-    if (typeof result === "string") {
-      setError(result);
+    if (!isValidEmail(email)) {
+      setError("Enter a valid email address.");
       return;
     }
-    setPassword("");
-    setConfirmPassword("");
+    if (mode === "register") {
+      const request = buildUserAddRequest({
+        firstName,
+        lastName,
+        email,
+        password,
+        confirmPassword,
+      });
+      if (!request.firstName || !request.lastName) {
+        setError("Enter your first and last name.");
+        return;
+      }
+      const problem = passwordProblem(password);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Your passwords don't match.");
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      if (mode === "register") {
+        await authApi.signUp(
+          buildUserAddRequest({ firstName, lastName, email, password, confirmPassword }),
+        );
+      }
+      try {
+        await authApi.signIn(buildSignInRequest(email, password));
+      } catch (signInError) {
+        if (mode === "register") {
+          // The account exists; signing in may need a confirmed email first.
+          setMode("signin");
+          setError(
+            `Your account was created. ${errorMessage(signInError, "Please sign in to continue.")}`,
+          );
+          return;
+        }
+        throw signInError;
+      }
+      // The session lives in the API's cookies; only who is signed in is read back.
+      await resetSessionData(queryClient, undefined);
+      setPassword("");
+      setConfirmPassword("");
+    } catch (submitError) {
+      setError(errorMessage(submitError));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const orders = account
-    ? data.orders.filter(
-        (order) => order.accountId === account.id || order.email.toLowerCase() === account.email,
-      )
-    : [];
+  async function signOut() {
+    setSigningOut(true);
+    try {
+      await authApi.signOut();
+    } catch {
+      /* the local signed-in state is cleared either way */
+    } finally {
+      await resetSessionData(queryClient, null);
+      setSigningOut(false);
+    }
+  }
+
+  const orders = ordersQuery.data ?? [];
 
   return (
     <div className="store-shell">
@@ -85,42 +129,74 @@ function AccountPage() {
         <Link to="/" className="back-link">
           <ArrowLeft /> All collections
         </Link>
-        {!ready ? null : account ? (
+        {meQuery.isLoading ? null : meQuery.error ? (
+          <section className="account-auth">
+            <p className="text-sm text-destructive" role="alert">
+              {errorMessage(meQuery.error, "We couldn't check your account.")}
+            </p>
+            <Button variant="outline" className="mt-4" onClick={() => void meQuery.refetch()}>
+              Try again
+            </Button>
+          </section>
+        ) : me ? (
           <section className="account-dashboard">
             <div className="account-dashboard__head">
               <div>
                 <p className="eyebrow">PRIVATE CLIENT</p>
-                <h1>Welcome, {account.name.split(" ")[0]}.</h1>
-                <p className="account-sub">{account.email}</p>
+                <h1>Welcome, {displayName(me).split(" ")[0]}.</h1>
+                <p className="account-sub">{me.email}</p>
               </div>
-              <Button variant="outline" onClick={signOut}>
+              <Button variant="outline" onClick={() => void signOut()} disabled={signingOut}>
                 <LogOut /> Sign out
               </Button>
             </div>
-            <p className="eyebrow mt-10">YOUR ORDERS · {orders.length}</p>
-            {orders.length === 0 ? (
+            <p className="eyebrow mt-10">
+              YOUR ORDERS · {ordersQuery.isLoading ? "…" : orders.length}
+            </p>
+            {ordersQuery.isLoading ? (
+              <p className="account-empty">Gathering your orders…</p>
+            ) : ordersQuery.error ? (
+              <p className="account-empty" role="alert">
+                {errorMessage(ordersQuery.error, "Your orders couldn't be loaded.")}{" "}
+                <button className="underline" onClick={() => void ordersQuery.refetch()}>
+                  Try again
+                </button>
+              </p>
+            ) : orders.length === 0 ? (
               <p className="account-empty">
                 You haven't placed an order yet. <Link to="/">Discover the collections</Link>.
               </p>
             ) : (
               <div className="account-orders">
-                {orders.map((order) => (
-                  <div key={order.id} className="account-order">
-                    <div>
-                      <strong>{order.id}</strong>
-                      <small>
-                        {new Date(order.createdAt).toLocaleDateString()} · {order.payment}
-                      </small>
+                {orders.map((order) => {
+                  const date = orderDate(order);
+                  return (
+                    <div key={order.id} className="account-order">
+                      <div>
+                        <strong>{shortId(order.id)}</strong>
+                        <small>
+                          {[
+                            date?.toLocaleDateString(),
+                            order.payment
+                              ? `${order.payment.paymentMethod ?? "Paystack"} · ${order.payment.status ?? ""}`
+                              : order.deliveryMethod,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </div>
+                      <p>
+                        {(order.items ?? [])
+                          .map((item) => `${item.productName ?? "Piece"} × ${item.quantity}`)
+                          .join(" · ")}
+                      </p>
+                      <div className="account-order__end">
+                        <span className="status-pill">{order.status}</span>
+                        <strong>{money(order.totalAmount)}</strong>
+                      </div>
                     </div>
-                    <p>
-                      {order.items.map((item) => `${item.name} × ${item.quantity}`).join(" · ")}
-                    </p>
-                    <div className="account-order__end">
-                      <span className="status-pill">{order.status}</span>
-                      <strong>{money(order.total, data.settings.currency)}</strong>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

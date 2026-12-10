@@ -1,7 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight, MoveRight } from "lucide-react";
 import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
-import { useStore } from "@/components/StoreProvider";
+import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/api/client";
+import { useAllProducts, useCategories } from "@/lib/api/queries";
+import { categoryImage, categoryName } from "@/lib/catalog";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -26,7 +29,9 @@ export const Route = createFileRoute("/")({
 });
 
 function HomePage() {
-  const { data } = useStore();
+  const categoriesQuery = useCategories();
+  const categories = categoriesQuery.data ?? [];
+  const products = useAllProducts(categories.map((category) => category.id));
   return (
     <div className="store-shell">
       <StoreHeader />
@@ -59,12 +64,25 @@ function HomePage() {
               SELECT A COLLECTION <MoveRight />
             </span>
           </div>
-          {data.categories.length ? (
+          {categoriesQuery.isLoading ? (
+            <p className="py-10 text-muted-foreground">Opening the collections…</p>
+          ) : categoriesQuery.error ? (
+            <div className="py-10">
+              <p className="text-destructive" role="alert">
+                {errorMessage(categoriesQuery.error, "The collections couldn't be loaded.")}
+              </p>
+              <Button
+                variant="outline"
+                className="mt-4"
+                onClick={() => void categoriesQuery.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : categories.length ? (
             <div className="category-grid">
-              {data.categories.map((category, index) => {
-                const count = data.products.filter(
-                  (product) => product.categoryId === category.id && !product.archived,
-                ).length;
+              {categories.map((category, index) => {
+                const count = products.byCategory[category.id]?.length;
                 return (
                   <Link
                     key={category.id}
@@ -74,8 +92,8 @@ function HomePage() {
                   >
                     <div className="category-tile__image-wrap">
                       <img
-                        src={category.image}
-                        alt={category.name}
+                        src={categoryImage(category, index)}
+                        alt={categoryName(category)}
                         width={1024}
                         height={1024}
                         loading="lazy"
@@ -86,8 +104,10 @@ function HomePage() {
                     </div>
                     <div className="category-tile__meta">
                       <div>
-                        <h3>{category.name}</h3>
-                        <span>{String(count).padStart(2, "0")} PIECES</span>
+                        <h3>{categoryName(category)}</h3>
+                        <span>
+                          {count === undefined ? "··" : String(count).padStart(2, "0")} PIECES
+                        </span>
                       </div>
                       <span className="category-tile__index">0{index + 1}</span>
                     </div>
@@ -106,12 +126,11 @@ function HomePage() {
             <br />
             <em>Always intended to last.</em>
           </p>
-          <Link
-            to="/collection/$category"
-            params={{ category: data.categories[0]?.id ?? "jewellery" }}
-          >
-            Discover the collection <MoveRight />
-          </Link>
+          {categories[0] && (
+            <Link to="/collection/$category" params={{ category: categories[0].id }}>
+              Discover the collection <MoveRight />
+            </Link>
+          )}
         </section>
       </main>
       <StoreFooter />
