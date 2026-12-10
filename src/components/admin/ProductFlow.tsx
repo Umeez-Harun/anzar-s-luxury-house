@@ -7,12 +7,13 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmAction, Field, LoadState } from "@/components/admin/shared";
 import { FormError } from "@/components/ErrorText";
-import { toastError } from "@/lib/notify";
+import { SectionBoundary } from "@/components/ErrorScreen";
 import { imageApi, productApi, variantApi } from "@/lib/api/endpoints";
 import { invalidateCatalogue, primeProductCache, queryKeys, useProduct } from "@/lib/api/queries";
 import type { CategoryResponse, ProductResponse, VariantResponse } from "@/lib/api/types";
 import { categoryName } from "@/lib/catalog";
 import { resolveApiAssetUrl } from "@/lib/config";
+import { clearDraft, productDraftKey, useDraft, variantDraftKey } from "@/lib/drafts";
 import {
   buildImageAddRequest,
   buildProductAddRequest,
@@ -22,6 +23,32 @@ import {
 } from "@/lib/contracts";
 
 type Step = "details" | "variants" | "images";
+
+type DetailsDraft = {
+  name: string;
+  categoryID: string;
+  unitPrice: string;
+  wholeSalePrice: string;
+  salePrice: string;
+  offerStart: string;
+  offerEnd: string;
+  description: string;
+  archive: boolean;
+};
+
+const emptyVariant = () => ({ size: "", color: "", stock: 0 });
+
+/** Shown when a form opens with unsaved changes from before a crash or reload. */
+function RestoredNotice({ onDiscard }: { onDiscard: () => void }) {
+  return (
+    <p className="admin-help flex flex-wrap items-center gap-2" role="status">
+      Your unsaved changes were restored.
+      <Button type="button" size="sm" variant="ghost" onClick={onDiscard}>
+        Discard them
+      </Button>
+    </p>
+  );
+}
 
 function isoDay(offsetDays = 0) {
   const date = new Date();
@@ -48,9 +75,23 @@ export function ProductFlow({
 }) {
   const [productID, setProductID] = useState<string | null>(initialID);
   const [step, setStep] = useState<Step>("details");
+  // The chosen image lives here, outside the Images step, so a failed upload or a crash in that
+  // step never loses it. (A File can't be saved to storage, so a full reload does.)
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePrimary, setImagePrimary] = useState<boolean | null>(null);
   const productQuery = useProduct(productID);
   const product = productQuery.data;
   const editing = Boolean(initialID);
+
+  /** Closing (Cancel / Done) is a deliberate choice: the unsaved drafts go with it. */
+  function close() {
+    clearDraft(productDraftKey(initialID));
+    if (productID) {
+      clearDraft(productDraftKey(productID));
+      clearDraft(variantDraftKey(productID));
+    }
+    onClose();
+  }
 
   return (
     <div className="admin-form">
@@ -59,7 +100,7 @@ export function ProductFlow({
           <p className="eyebrow">{editing ? "EDIT PIECE" : "NEW PIECE"}</p>
           <h3>{product?.name ?? (editing ? "Update product" : "Add a product")}</h3>
         </div>
-        <Button type="button" variant="ghost" onClick={onClose}>
+        <Button type="button" variant="ghost" onClick={close}>
           {productID ? "Done" : "Cancel"}
         </Button>
       </div>
@@ -82,22 +123,26 @@ export function ProductFlow({
               loadingText="Loading the piece…"
             />
           ) : (
-            <DetailsStep
-              key={product?.id ?? "new"}
-              product={product}
-              archived={archived}
-              categories={categories}
-              onCreated={(created) => {
-                setProductID(created.id);
-                setStep("variants");
-              }}
-              onArchived={onClose}
-            />
+            <SectionBoundary name="product-details">
+              <DetailsStep
+                key={product?.id ?? "new"}
+                product={product}
+                archived={archived}
+                categories={categories}
+                onCreated={(created) => {
+                  setProductID(created.id);
+                  setStep("variants");
+                }}
+                onArchived={close}
+              />
+            </SectionBoundary>
           )}
         </TabsContent>
         <TabsContent value="variants">
           {product ? (
-            <VariantsStep product={product} onNext={() => setStep("images")} />
+            <SectionBoundary name="product-variants">
+              <VariantsStep product={product} onNext={() => setStep("images")} />
+            </SectionBoundary>
           ) : (
             <LoadState
               loading={productQuery.isLoading}
@@ -108,7 +153,17 @@ export function ProductFlow({
         </TabsContent>
         <TabsContent value="images">
           {product ? (
-            <ImagesStep product={product} fallbackImage={fallbackImage} onDone={onClose} />
+            <SectionBoundary name="product-images">
+              <ImagesStep
+                product={product}
+                fallbackImage={fallbackImage}
+                file={imageFile}
+                onFileChange={setImageFile}
+                primaryChoice={imagePrimary}
+                onPrimaryChange={setImagePrimary}
+                onDone={close}
+              />
+            </SectionBoundary>
           ) : (
             <LoadState
               loading={productQuery.isLoading}
@@ -136,21 +191,36 @@ function DetailsStep({
   onArchived: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [name, setName] = useState(product?.name ?? "");
-  const [categoryID, setCategoryID] = useState(product?.categoryID ?? categories[0]?.id ?? "");
-  const [unitPrice, setUnitPrice] = useState(product ? String(product.unitPrice) : "");
-  const [wholeSalePrice, setWholeSalePrice] = useState(
-    product ? String(product.wholeSalePrice) : "",
+  const fromProduct = (): DetailsDraft => ({
+    name: product?.name ?? "",
+    categoryID: product?.categoryID ?? categories[0]?.id ?? "",
+    unitPrice: product ? String(product.unitPrice) : "",
+    wholeSalePrice: product ? String(product.wholeSalePrice) : "",
+    salePrice:
+      product?.salePrice !== null && product?.salePrice !== undefined
+        ? String(product.salePrice)
+        : "",
+    offerStart: product?.offerStart?.slice(0, 10) ?? isoDay(),
+    offerEnd: product?.offerEnd?.slice(0, 10) ?? isoDay(30),
+    description: product?.description ?? "",
+    archive: archived,
+  });
+  // Saved to sessionStorage as it is typed: survives a crash, a failed save or a reload.
+  const { draft, update, discard, restored } = useDraft(
+    productDraftKey(product?.id ?? null),
+    fromProduct,
   );
-  const [salePrice, setSalePrice] = useState(
-    product?.salePrice !== null && product?.salePrice !== undefined
-      ? String(product.salePrice)
-      : "",
-  );
-  const [offerStart, setOfferStart] = useState(product?.offerStart?.slice(0, 10) ?? isoDay());
-  const [offerEnd, setOfferEnd] = useState(product?.offerEnd?.slice(0, 10) ?? isoDay(30));
-  const [description, setDescription] = useState(product?.description ?? "");
-  const [archive, setArchive] = useState(archived);
+  const {
+    name,
+    categoryID,
+    unitPrice,
+    wholeSalePrice,
+    salePrice,
+    offerStart,
+    offerEnd,
+    description,
+    archive,
+  } = draft;
   const [error, setError] = useState<unknown>(null);
 
   const save = useMutation({
@@ -186,6 +256,7 @@ function DetailsStep({
       return saved;
     },
     onSuccess: (saved) => {
+      discard();
       primeProductCache(queryClient, saved);
       invalidateCatalogue(queryClient, saved.id);
       if (!product) {
@@ -199,6 +270,7 @@ function DetailsStep({
       }
     },
     onError: (saveError) => setError(saveError),
+    meta: { inlineError: true },
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -231,15 +303,16 @@ function DetailsStep({
 
   return (
     <form onSubmit={submit}>
+      {restored && <RestoredNotice onDiscard={() => discard(fromProduct())} />}
       <div className="admin-form__grid">
         <Field label="Product name" error={error} name="name">
-          <Input required value={name} onChange={(event) => setName(event.target.value)} />
+          <Input required value={name} onChange={(event) => update({ name: event.target.value })} />
         </Field>
         <Field label="Collection" error={error} name="categoryID">
           <select
             required
             value={categoryID}
-            onChange={(event) => setCategoryID(event.target.value)}
+            onChange={(event) => update({ categoryID: event.target.value })}
           >
             {categories.map((category) => (
               <option key={category.id} value={category.id}>
@@ -255,7 +328,7 @@ function DetailsStep({
             step="0.01"
             type="number"
             value={unitPrice}
-            onChange={(event) => setUnitPrice(event.target.value)}
+            onChange={(event) => update({ unitPrice: event.target.value })}
           />
         </Field>
         <Field label="Wholesale price" error={error} name="wholeSalePrice">
@@ -265,7 +338,7 @@ function DetailsStep({
             step="0.01"
             type="number"
             value={wholeSalePrice}
-            onChange={(event) => setWholeSalePrice(event.target.value)}
+            onChange={(event) => update({ wholeSalePrice: event.target.value })}
           />
         </Field>
         <Field label="Sale price (optional)" error={error} name="salePrice">
@@ -274,14 +347,14 @@ function DetailsStep({
             step="0.01"
             type="number"
             value={salePrice}
-            onChange={(event) => setSalePrice(event.target.value)}
+            onChange={(event) => update({ salePrice: event.target.value })}
           />
         </Field>
         <Field label="Description" error={error} name="description">
           <Input
             required
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={(event) => update({ description: event.target.value })}
           />
         </Field>
         {salePrice.trim() && (
@@ -291,7 +364,7 @@ function DetailsStep({
                 required
                 type="date"
                 value={offerStart}
-                onChange={(event) => setOfferStart(event.target.value)}
+                onChange={(event) => update({ offerStart: event.target.value })}
               />
             </Field>
             <Field label="Offer ends" error={error} name="offerEnd">
@@ -299,7 +372,7 @@ function DetailsStep({
                 required
                 type="date"
                 value={offerEnd}
-                onChange={(event) => setOfferEnd(event.target.value)}
+                onChange={(event) => update({ offerEnd: event.target.value })}
               />
             </Field>
           </>
@@ -310,7 +383,7 @@ function DetailsStep({
           <input
             type="checkbox"
             checked={archive}
-            onChange={(event) => setArchive(event.target.checked)}
+            onChange={(event) => update({ archive: event.target.checked })}
           />
           <span>Archive this product</span>
         </label>
@@ -338,9 +411,8 @@ function DetailsStep({
 
 function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: () => void }) {
   const queryClient = useQueryClient();
-  const [size, setSize] = useState("");
-  const [color, setColor] = useState("");
-  const [stock, setStock] = useState(0);
+  const { draft, update, discard, restored } = useDraft(variantDraftKey(product.id), emptyVariant);
+  const { size, color, stock } = draft;
   const [error, setError] = useState<unknown>(null);
   const variants = product.variants ?? [];
 
@@ -353,12 +425,11 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
         previous ? { ...previous, variants: [...(previous.variants ?? []), variant] } : previous,
       );
       refresh();
-      setSize("");
-      setColor("");
-      setStock(0);
-      toast.success(`Variant ${size.trim()} · ${color.trim()} added.`);
+      discard(emptyVariant());
+      toast.success(`Variant ${variant.size} · ${variant.color} added.`);
     },
     onError: (addError) => setError(addError),
+    meta: { inlineError: true },
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -396,6 +467,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
       </div>
       <form onSubmit={submit}>
         <p className="eyebrow mt-6">ADD VARIANT</p>
+        {restored && <RestoredNotice onDiscard={() => discard(emptyVariant())} />}
         <div className="admin-form__grid">
           <Field label="Size" error={error} name="size">
             <Input
@@ -403,7 +475,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
               maxLength={3}
               placeholder="M"
               value={size}
-              onChange={(event) => setSize(event.target.value)}
+              onChange={(event) => update({ size: event.target.value })}
             />
           </Field>
           <Field label="Color" error={error} name="color">
@@ -412,7 +484,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
               maxLength={30}
               placeholder="Black"
               value={color}
-              onChange={(event) => setColor(event.target.value)}
+              onChange={(event) => update({ color: event.target.value })}
             />
           </Field>
           <Field label="Stock quantity" error={error} name="stock">
@@ -424,7 +496,9 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
               step="1"
               value={stock}
               onChange={(event) =>
-                setStock(Math.min(10000, Math.max(0, Math.trunc(Number(event.target.value)))))
+                update({
+                  stock: Math.min(10000, Math.max(0, Math.trunc(Number(event.target.value)))),
+                })
               }
             />
           </Field>
@@ -459,7 +533,6 @@ function VariantRow({ variant, onChanged }: { variant: VariantResponse; onChange
       onChanged();
       toast.success("Variant updated.");
     },
-    onError: (error) => toastError(error),
   });
 
   const addStock = useMutation({
@@ -469,7 +542,6 @@ function VariantRow({ variant, onChanged }: { variant: VariantResponse; onChange
       onChanged();
       toast.success("Stock updated.");
     },
-    onError: (error) => toastError(error),
   });
 
   return (
@@ -565,29 +637,39 @@ function VariantRow({ variant, onChanged }: { variant: VariantResponse; onChange
 function ImagesStep({
   product,
   fallbackImage,
+  file,
+  onFileChange: setFile,
+  primaryChoice,
+  onPrimaryChange: setIsPrimary,
   onDone,
 }: {
   product: ProductResponse;
   fallbackImage: string;
+  /** Held by ProductFlow, so a failed upload or a crash here never loses the chosen file. */
+  file: File | null;
+  onFileChange: (file: File | null) => void;
+  primaryChoice: boolean | null;
+  onPrimaryChange: (isPrimary: boolean | null) => void;
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [file, setFile] = useState<File | null>(null);
-  const [isPrimary, setIsPrimary] = useState(!(product.images?.length ?? 0));
   const [error, setError] = useState<unknown>(null);
   const [inputKey, setInputKey] = useState(0);
   const images = product.images ?? [];
+  // Until chosen, the first image of a product becomes its primary image.
+  const isPrimary = primaryChoice ?? images.length === 0;
 
   const upload = useMutation({
     mutationFn: () => imageApi.add(buildImageAddRequest(product.id, file as File, isPrimary)),
     onSuccess: () => {
       invalidateCatalogue(queryClient, product.id);
       setFile(null);
-      setIsPrimary(false);
+      setIsPrimary(null);
       setInputKey((key) => key + 1);
       toast.success("Image added.");
     },
     onError: (uploadError) => setError(uploadError),
+    meta: { inlineError: true },
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -655,12 +737,17 @@ function ImagesStep({
           <Field label="Image file" error={error} name="image">
             <Input
               key={inputKey}
-              required
+              required={!file}
               type="file"
               accept="image/*"
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
             />
           </Field>
+          {file && (
+            <p className="admin-help self-end">
+              Selected: <strong>{file.name}</strong>
+            </p>
+          )}
         </div>
         <label className="admin-check">
           <input

@@ -25,11 +25,11 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { RenderInBoundary, SectionBoundary } from "@/components/ErrorScreen";
 import jewelleryImage from "@/assets/category-jewellery.jpg";
 import { isValidEmail } from "@/lib/accounts";
 import { FieldError, FormError } from "@/components/ErrorText";
 import { errorDetails } from "@/lib/api/client";
-import { toastError } from "@/lib/notify";
 import { cartApi, couponApi, orderApi } from "@/lib/api/endpoints";
 import {
   displayName,
@@ -180,14 +180,12 @@ export function StoreHeader() {
     mutationFn: async ({ line, quantity }: { line: CartLine; quantity: number }) =>
       quantity <= 0 ? cartApi.removeItem(line.itemID) : cartApi.setQuantity(line.itemID, quantity),
     onSuccess: (cart) => queryClient.setQueryData(queryKeys.cart, cart),
-    onError: (error) => toastError(error),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cart }),
   });
 
   const undoRemove = useMutation({
     mutationFn: (line: CartLine) => cartApi.add(line.variantID, line.quantity),
     onSuccess: (cart) => queryClient.setQueryData(queryKeys.cart, cart),
-    onError: (error) => toastError(error),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cart }),
   });
 
@@ -253,6 +251,7 @@ export function StoreHeader() {
       setOrderComplete(shortId(order.id));
     },
     onError: (error) => setCheckoutError(error),
+    meta: { inlineError: true },
   });
 
   function placeOrder(event: React.FormEvent<HTMLFormElement>) {
@@ -340,480 +339,515 @@ export function StoreHeader() {
               </Button>
             </SheetTrigger>
             <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-              {orderComplete ? (
-                <div className="flex min-h-[70vh] flex-col items-center justify-center text-center">
-                  <div className="mb-5 flex size-14 items-center justify-center rounded-full bg-secondary text-foreground">
-                    <Check />
-                  </div>
-                  <p className="eyebrow">ORDER RECEIVED</p>
-                  <SheetTitle className="mt-3 text-3xl">Thank you.</SheetTitle>
-                  <SheetDescription className="mt-3 max-w-sm">
-                    Your order <strong>{orderComplete}</strong> is in our hands
-                    {confirmedEmail ? (
+              {/* A crash in the bag stays in the bag; the header and page keep working. */}
+              <SectionBoundary name="bag" fallback={BagCrashed}>
+                <RenderInBoundary>
+                  {() =>
+                    orderComplete ? (
+                      <div className="flex min-h-[70vh] flex-col items-center justify-center text-center">
+                        <div className="mb-5 flex size-14 items-center justify-center rounded-full bg-secondary text-foreground">
+                          <Check />
+                        </div>
+                        <p className="eyebrow">ORDER RECEIVED</p>
+                        <SheetTitle className="mt-3 text-3xl">Thank you.</SheetTitle>
+                        <SheetDescription className="mt-3 max-w-sm">
+                          Your order <strong>{orderComplete}</strong> is in our hands
+                          {confirmedEmail ? (
+                            <>
+                              {" "}
+                              for <strong>{confirmedEmail}</strong>
+                            </>
+                          ) : null}
+                          . {signedIn ? "You can follow it any time from your account." : ""}
+                        </SheetDescription>
+                        <Button className="mt-7" onClick={() => setOrderComplete("")}>
+                          Continue exploring
+                        </Button>
+                      </div>
+                    ) : (
                       <>
-                        {" "}
-                        for <strong>{confirmedEmail}</strong>
-                      </>
-                    ) : null}
-                    . {signedIn ? "You can follow it any time from your account." : ""}
-                  </SheetDescription>
-                  <Button className="mt-7" onClick={() => setOrderComplete("")}>
-                    Continue exploring
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  <SheetHeader>
-                    <SheetTitle>{checkout ? "Secure checkout" : `Your bag · ${count}`}</SheetTitle>
-                    <SheetDescription>
-                      {checkout
-                        ? "A few details, then your order is placed."
-                        : "Considered pieces, chosen by you."}
-                    </SheetDescription>
-                  </SheetHeader>
-                  {!checkout ? (
-                    <>
-                      <div className="mt-7 space-y-5">
-                        {bagLoading ? (
-                          <p className="py-16 text-center text-sm text-muted-foreground">
-                            Gathering your pieces…
-                          </p>
-                        ) : bagError ? (
-                          <div className="py-16 text-center">
-                            <FormError error={bagError} fallback="We couldn't load your bag." />
-                            <Button
-                              variant="outline"
-                              className="mt-4"
-                              onClick={() => void cartQuery.refetch()}
-                            >
-                              Try again
-                            </Button>
-                          </div>
-                        ) : lines.length === 0 ? (
-                          <div className="py-16 text-center">
-                            <ShoppingBag className="mx-auto size-8 text-muted-foreground" />
-                            <p className="mt-4 font-serif text-xl">Your bag is waiting.</p>
-                            <p className="mt-2 text-sm text-muted-foreground">
-                              Discover something considered.
-                            </p>
-                          </div>
-                        ) : (
-                          lines.map((line) => {
-                            const label = line.product?.name ?? "Piece";
-                            return (
-                              <div className="bag-line" key={line.itemID}>
-                                <img src={line.image} alt="" />
-                                <div className="min-w-0 flex-1">
-                                  <p className="font-medium">{label}</p>
-                                  <p className="mt-1 text-sm text-muted-foreground">
-                                    {line.variant ? `${variantLabel(line.variant)} · ` : ""}
-                                    {money(line.unitPrice)}
-                                  </p>
-                                  <div className="mt-3 flex items-center gap-2">
-                                    <Button
-                                      variant="outline"
-                                      size="icon"
-                                      aria-label={`Decrease ${label}`}
-                                      onClick={() => quantityChange(line, -1)}
-                                      disabled={cartChange.isPending}
-                                    >
-                                      <Minus />
-                                    </Button>
-                                    <span className="w-7 text-center text-sm">{line.quantity}</span>
-                                    <Button
-                                      variant="outline"
-                                      size="icon"
-                                      aria-label={`Increase ${label}`}
-                                      onClick={() => quantityChange(line, 1)}
-                                      disabled={
-                                        cartChange.isPending ||
-                                        (line.variant ? line.quantity >= line.variant.stock : false)
-                                      }
-                                    >
-                                      <Plus />
-                                    </Button>
-                                  </div>
+                        <SheetHeader>
+                          <SheetTitle>
+                            {checkout ? "Secure checkout" : `Your bag · ${count}`}
+                          </SheetTitle>
+                          <SheetDescription>
+                            {checkout
+                              ? "A few details, then your order is placed."
+                              : "Considered pieces, chosen by you."}
+                          </SheetDescription>
+                        </SheetHeader>
+                        {!checkout ? (
+                          <>
+                            <div className="mt-7 space-y-5">
+                              {bagLoading ? (
+                                <p className="py-16 text-center text-sm text-muted-foreground">
+                                  Gathering your pieces…
+                                </p>
+                              ) : bagError ? (
+                                <div className="py-16 text-center">
+                                  <FormError
+                                    error={bagError}
+                                    fallback="We couldn't load your bag."
+                                  />
+                                  <Button
+                                    variant="outline"
+                                    className="mt-4"
+                                    onClick={() => void cartQuery.refetch()}
+                                  >
+                                    Try again
+                                  </Button>
                                 </div>
+                              ) : lines.length === 0 ? (
+                                <div className="py-16 text-center">
+                                  <ShoppingBag className="mx-auto size-8 text-muted-foreground" />
+                                  <p className="mt-4 font-serif text-xl">Your bag is waiting.</p>
+                                  <p className="mt-2 text-sm text-muted-foreground">
+                                    Discover something considered.
+                                  </p>
+                                </div>
+                              ) : (
+                                lines.map((line) => {
+                                  const label = line.product?.name ?? "Piece";
+                                  return (
+                                    <div className="bag-line" key={line.itemID}>
+                                      <img src={line.image} alt="" />
+                                      <div className="min-w-0 flex-1">
+                                        <p className="font-medium">{label}</p>
+                                        <p className="mt-1 text-sm text-muted-foreground">
+                                          {line.variant ? `${variantLabel(line.variant)} · ` : ""}
+                                          {money(line.unitPrice)}
+                                        </p>
+                                        <div className="mt-3 flex items-center gap-2">
+                                          <Button
+                                            variant="outline"
+                                            size="icon"
+                                            aria-label={`Decrease ${label}`}
+                                            onClick={() => quantityChange(line, -1)}
+                                            disabled={cartChange.isPending}
+                                          >
+                                            <Minus />
+                                          </Button>
+                                          <span className="w-7 text-center text-sm">
+                                            {line.quantity}
+                                          </span>
+                                          <Button
+                                            variant="outline"
+                                            size="icon"
+                                            aria-label={`Increase ${label}`}
+                                            onClick={() => quantityChange(line, 1)}
+                                            disabled={
+                                              cartChange.isPending ||
+                                              (line.variant
+                                                ? line.quantity >= line.variant.stock
+                                                : false)
+                                            }
+                                          >
+                                            <Plus />
+                                          </Button>
+                                        </div>
+                                      </div>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`Remove ${label}`}
+                                        disabled={cartChange.isPending}
+                                        onClick={() => {
+                                          setRemovedLine(line);
+                                          cartChange.mutate({ line, quantity: 0 });
+                                        }}
+                                      >
+                                        <Trash2 />
+                                      </Button>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+                            {removedLine && (
+                              <div className="mt-5 flex items-center justify-between border-y border-border py-3 text-sm">
+                                <span>Piece removed from your bag.</span>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={undoRemove.isPending}
+                                  onClick={() => {
+                                    undoRemove.mutate(removedLine);
+                                    setRemovedLine(null);
+                                  }}
+                                >
+                                  <Undo2 /> Undo
+                                </Button>
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  aria-label={`Remove ${label}`}
-                                  disabled={cartChange.isPending}
-                                  onClick={() => {
-                                    setRemovedLine(line);
-                                    cartChange.mutate({ line, quantity: 0 });
-                                  }}
+                                  aria-label="Dismiss undo"
+                                  onClick={() => setRemovedLine(null)}
                                 >
-                                  <Trash2 />
+                                  <X />
                                 </Button>
                               </div>
-                            );
-                          })
-                        )}
-                      </div>
-                      {removedLine && (
-                        <div className="mt-5 flex items-center justify-between border-y border-border py-3 text-sm">
-                          <span>Piece removed from your bag.</span>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={undoRemove.isPending}
-                            onClick={() => {
-                              undoRemove.mutate(removedLine);
-                              setRemovedLine(null);
-                            }}
-                          >
-                            <Undo2 /> Undo
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="Dismiss undo"
-                            onClick={() => setRemovedLine(null)}
-                          >
-                            <X />
-                          </Button>
-                        </div>
-                      )}
-                      {lines.length > 0 && !bagLoading && (
-                        <>
-                          <div className="mt-7 border-t border-border pt-5">
-                            <Label htmlFor="promo-code">A private offer</Label>
-                            <div className="mt-2 flex gap-2">
-                              <Input
-                                id="promo-code"
-                                placeholder="Enter code"
-                                value={promoCode}
-                                onChange={(event) => setPromoCode(event.target.value)}
-                              />
-                              <Button
-                                variant="outline"
-                                onClick={() => void applyPromo()}
-                                disabled={promoChecking}
-                              >
-                                {promoChecking ? "Checking…" : "Apply"}
-                              </Button>
-                            </div>
-                            {promoMessage && (
-                              <p
-                                className={`mt-2 text-sm ${promo ? "text-foreground" : "text-destructive"}`}
-                              >
-                                {promoMessage}
-                              </p>
                             )}
-                          </div>
-                          <PriceSummary
-                            subtotal={subtotal}
-                            promo={promoSavings}
-                            shipping={shipping}
-                            total={total}
-                          />
-                          <Button className="mt-5 w-full" onClick={() => setCheckout(true)}>
-                            Continue to checkout <ArrowRight />
-                          </Button>
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <form className="mt-7 space-y-5" onSubmit={placeOrder}>
-                      <section>
-                        <p className="eyebrow mb-3">01 — CONTACT</p>
-                        <Label htmlFor="checkout-email">Email address</Label>
-                        <Input
-                          id="checkout-email"
-                          type="email"
-                          required={!signedIn}
-                          readOnly={signedIn}
-                          autoComplete="email"
-                          value={email}
-                          onChange={(event) => setEmail(event.target.value)}
-                          placeholder="you@example.com"
-                        />
-                        <FieldError error={checkoutError} name="guestEmail" />
-                      </section>
-                      <section className="space-y-3">
-                        <p className="eyebrow mb-3">02 — FULFILLMENT</p>
-                        <div
-                          className="fulfillment-options"
-                          role="group"
-                          aria-label="Delivery method"
-                        >
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className={`fulfillment-choice ${!isDelivery ? "is-selected" : ""}`}
-                            aria-pressed={!isDelivery}
-                            onClick={() => setDeliveryMethod(DeliveryMethodValue.PickUp)}
-                          >
-                            <span className="fulfillment-choice__top">
-                              <MapPin aria-hidden="true" />
-                              {!isDelivery && <Check aria-hidden="true" />}
-                            </span>
-                            <span className="fulfillment-choice__title">In Store Pick-up</span>
-                            <span className="fulfillment-choice__detail">
-                              Collect in {settings?.city ?? "store"}
-                            </span>
-                            <span className="fulfillment-choice__meta">No delivery fee</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className={`fulfillment-choice ${isDelivery ? "is-selected" : ""}`}
-                            aria-pressed={isDelivery}
-                            onClick={() => setDeliveryMethod(DeliveryMethodValue.Delivery)}
-                          >
-                            <span className="fulfillment-choice__top">
-                              <MapPin aria-hidden="true" />
-                              {isDelivery && <Check aria-hidden="true" />}
-                            </span>
-                            <span className="fulfillment-choice__title">Delivery</span>
-                            <span className="fulfillment-choice__detail">
-                              Choose where to send your order
-                            </span>
-                            <span className="fulfillment-choice__meta">
-                              Address collected below
-                            </span>
-                          </Button>
-                        </div>
-                        {!isDelivery ? (
-                          <div className="pickup-location" aria-label="Pickup location">
-                            <span className="pickup-location__icon">
-                              <MapPin aria-hidden="true" />
-                            </span>
-                            <div>
-                              <p className="eyebrow">PICKUP LOCATION</p>
-                              <p className="pickup-location__place">
-                                {[settings?.city, settings?.country].filter(Boolean).join(", ") ||
-                                  "Our store"}
-                              </p>
-                              {settings?.phoneNo && (
-                                <a
-                                  className="pickup-location__phone"
-                                  href={`tel:${settings.phoneNo}`}
-                                >
-                                  {settings.phoneNo}
-                                </a>
-                              )}
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            {signedIn && addresses.isLoading && (
-                              <p className="text-sm text-muted-foreground">
-                                Loading your saved addresses…
-                              </p>
-                            )}
-                            {signedIn && addresses.error && (
-                              <p className="text-sm text-muted-foreground">
-                                Your saved addresses couldn't be loaded; enter the details below.
-                              </p>
-                            )}
-                            {(addresses.data?.length ?? 0) > 1 && (
-                              <div>
-                                <Label>Saved addresses</Label>
-                                <div
-                                  className="country-options"
-                                  role="group"
-                                  aria-label="Saved addresses"
-                                >
-                                  {addresses.data?.map((saved) => (
+                            {lines.length > 0 && !bagLoading && (
+                              <>
+                                <div className="mt-7 border-t border-border pt-5">
+                                  <Label htmlFor="promo-code">A private offer</Label>
+                                  <div className="mt-2 flex gap-2">
+                                    <Input
+                                      id="promo-code"
+                                      placeholder="Enter code"
+                                      value={promoCode}
+                                      onChange={(event) => setPromoCode(event.target.value)}
+                                    />
                                     <Button
-                                      key={saved.id}
-                                      type="button"
                                       variant="outline"
-                                      className={`country-choice ${savedAddressID === saved.id ? "is-selected" : ""}`}
-                                      aria-pressed={savedAddressID === saved.id}
-                                      onClick={() => applySavedAddress(saved)}
+                                      onClick={() => void applyPromo()}
+                                      disabled={promoChecking}
                                     >
-                                      {[saved.street, saved.city].filter(Boolean).join(", ")}
+                                      {promoChecking ? "Checking…" : "Apply"}
                                     </Button>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                            <div>
-                              <Label>Delivery destination</Label>
-                              <div
-                                className="destination-options"
-                                role="group"
-                                aria-label="Delivery destination"
-                              >
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className={`destination-choice ${destination === "Mombasa" ? "is-selected" : ""}`}
-                                  aria-pressed={destination === "Mombasa"}
-                                  onClick={() => editAddress(setDestination)("Mombasa")}
-                                >
-                                  <span className="destination-choice__title">Mombasa</span>
-                                  <span className="destination-choice__detail">
-                                    Within the city
-                                  </span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className={`destination-choice ${destination === "Other in Kenya" ? "is-selected" : ""}`}
-                                  aria-pressed={destination === "Other in Kenya"}
-                                  onClick={() => editAddress(setDestination)("Other in Kenya")}
-                                >
-                                  <span className="destination-choice__title">Other in Kenya</span>
-                                  <span className="destination-choice__detail">
-                                    Domestic delivery
-                                  </span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className={`destination-choice ${destination === "Outside Kenya" ? "is-selected" : ""}`}
-                                  aria-pressed={destination === "Outside Kenya"}
-                                  onClick={() => editAddress(setDestination)("Outside Kenya")}
-                                >
-                                  <span className="destination-choice__title">Outside Kenya</span>
-                                  <span className="destination-choice__detail">
-                                    Regional delivery
-                                  </span>
-                                </Button>
-                              </div>
-                            </div>
-                            {destination === "Outside Kenya" && (
-                              <div>
-                                <Label>Country</Label>
-                                <div
-                                  className="country-options"
-                                  role="group"
-                                  aria-label="Delivery country"
-                                >
-                                  {DELIVERY_COUNTRIES.map((deliveryCountry) => (
-                                    <Button
-                                      key={deliveryCountry}
-                                      type="button"
-                                      variant="outline"
-                                      className={`country-choice ${country === deliveryCountry ? "is-selected" : ""}`}
-                                      aria-pressed={country === deliveryCountry}
-                                      onClick={() => editAddress(setCountry)(deliveryCountry)}
+                                  </div>
+                                  {promoMessage && (
+                                    <p
+                                      className={`mt-2 text-sm ${promo ? "text-foreground" : "text-destructive"}`}
                                     >
-                                      {deliveryCountry}
-                                    </Button>
-                                  ))}
+                                      {promoMessage}
+                                    </p>
+                                  )}
                                 </div>
-                              </div>
-                            )}
-                            <div>
-                              <Label htmlFor="checkout-name">Recipient full name</Label>
-                              <Input
-                                id="checkout-name"
-                                required
-                                maxLength={100}
-                                autoComplete="name"
-                                value={name}
-                                onChange={(event) => editAddress(setName)(event.target.value)}
-                              />
-                              <FieldError error={checkoutError} name="fullName" />
-                            </div>
-                            <div>
-                              <Label htmlFor="checkout-phone">Phone number</Label>
-                              <Input
-                                id="checkout-phone"
-                                type="tel"
-                                required
-                                autoComplete="tel"
-                                placeholder="+254700000000"
-                                value={phone}
-                                onChange={(event) => editAddress(setPhone)(event.target.value)}
-                              />
-                              <FieldError error={checkoutError} name="phoneNo" />
-                            </div>
-                            <div>
-                              <Label htmlFor="checkout-address">Street address</Label>
-                              <Input
-                                id="checkout-address"
-                                required
-                                maxLength={200}
-                                autoComplete="street-address"
-                                value={address}
-                                onChange={(event) => editAddress(setAddress)(event.target.value)}
-                              />
-                              <FieldError error={checkoutError} name="street" />
-                            </div>
-                            {destination !== "Mombasa" && (
-                              <div>
-                                <Label htmlFor="checkout-city">City</Label>
-                                <Input
-                                  id="checkout-city"
-                                  required
-                                  maxLength={50}
-                                  autoComplete="address-level2"
-                                  value={city}
-                                  onChange={(event) => editAddress(setCity)(event.target.value)}
+                                <PriceSummary
+                                  subtotal={subtotal}
+                                  promo={promoSavings}
+                                  shipping={shipping}
+                                  total={total}
                                 />
-                                <FieldError error={checkoutError} name="city" />
-                              </div>
+                                <Button className="mt-5 w-full" onClick={() => setCheckout(true)}>
+                                  Continue to checkout <ArrowRight />
+                                </Button>
+                              </>
                             )}
-                            <div>
-                              <Label htmlFor="checkout-postal">
-                                Postal code{" "}
-                                <span className="text-muted-foreground">(optional)</span>
-                              </Label>
-                              <Input
-                                id="checkout-postal"
-                                maxLength={50}
-                                autoComplete="postal-code"
-                                value={postal}
-                                onChange={(event) => editAddress(setPostal)(event.target.value)}
-                              />
-                              <FieldError error={checkoutError} name="postalCode" />
-                            </div>
                           </>
+                        ) : (
+                          <form className="mt-7 space-y-5" onSubmit={placeOrder}>
+                            <section>
+                              <p className="eyebrow mb-3">01 — CONTACT</p>
+                              <Label htmlFor="checkout-email">Email address</Label>
+                              <Input
+                                id="checkout-email"
+                                type="email"
+                                required={!signedIn}
+                                readOnly={signedIn}
+                                autoComplete="email"
+                                value={email}
+                                onChange={(event) => setEmail(event.target.value)}
+                                placeholder="you@example.com"
+                              />
+                              <FieldError error={checkoutError} name="guestEmail" />
+                            </section>
+                            <section className="space-y-3">
+                              <p className="eyebrow mb-3">02 — FULFILLMENT</p>
+                              <div
+                                className="fulfillment-options"
+                                role="group"
+                                aria-label="Delivery method"
+                              >
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  className={`fulfillment-choice ${!isDelivery ? "is-selected" : ""}`}
+                                  aria-pressed={!isDelivery}
+                                  onClick={() => setDeliveryMethod(DeliveryMethodValue.PickUp)}
+                                >
+                                  <span className="fulfillment-choice__top">
+                                    <MapPin aria-hidden="true" />
+                                    {!isDelivery && <Check aria-hidden="true" />}
+                                  </span>
+                                  <span className="fulfillment-choice__title">
+                                    In Store Pick-up
+                                  </span>
+                                  <span className="fulfillment-choice__detail">
+                                    Collect in {settings?.city ?? "store"}
+                                  </span>
+                                  <span className="fulfillment-choice__meta">No delivery fee</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  className={`fulfillment-choice ${isDelivery ? "is-selected" : ""}`}
+                                  aria-pressed={isDelivery}
+                                  onClick={() => setDeliveryMethod(DeliveryMethodValue.Delivery)}
+                                >
+                                  <span className="fulfillment-choice__top">
+                                    <MapPin aria-hidden="true" />
+                                    {isDelivery && <Check aria-hidden="true" />}
+                                  </span>
+                                  <span className="fulfillment-choice__title">Delivery</span>
+                                  <span className="fulfillment-choice__detail">
+                                    Choose where to send your order
+                                  </span>
+                                  <span className="fulfillment-choice__meta">
+                                    Address collected below
+                                  </span>
+                                </Button>
+                              </div>
+                              {!isDelivery ? (
+                                <div className="pickup-location" aria-label="Pickup location">
+                                  <span className="pickup-location__icon">
+                                    <MapPin aria-hidden="true" />
+                                  </span>
+                                  <div>
+                                    <p className="eyebrow">PICKUP LOCATION</p>
+                                    <p className="pickup-location__place">
+                                      {[settings?.city, settings?.country]
+                                        .filter(Boolean)
+                                        .join(", ") || "Our store"}
+                                    </p>
+                                    {settings?.phoneNo && (
+                                      <a
+                                        className="pickup-location__phone"
+                                        href={`tel:${settings.phoneNo}`}
+                                      >
+                                        {settings.phoneNo}
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  {signedIn && addresses.isLoading && (
+                                    <p className="text-sm text-muted-foreground">
+                                      Loading your saved addresses…
+                                    </p>
+                                  )}
+                                  {signedIn && addresses.error && (
+                                    <p className="text-sm text-muted-foreground">
+                                      Your saved addresses couldn't be loaded; enter the details
+                                      below.
+                                    </p>
+                                  )}
+                                  {(addresses.data?.length ?? 0) > 1 && (
+                                    <div>
+                                      <Label>Saved addresses</Label>
+                                      <div
+                                        className="country-options"
+                                        role="group"
+                                        aria-label="Saved addresses"
+                                      >
+                                        {addresses.data?.map((saved) => (
+                                          <Button
+                                            key={saved.id}
+                                            type="button"
+                                            variant="outline"
+                                            className={`country-choice ${savedAddressID === saved.id ? "is-selected" : ""}`}
+                                            aria-pressed={savedAddressID === saved.id}
+                                            onClick={() => applySavedAddress(saved)}
+                                          >
+                                            {[saved.street, saved.city].filter(Boolean).join(", ")}
+                                          </Button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                  <div>
+                                    <Label>Delivery destination</Label>
+                                    <div
+                                      className="destination-options"
+                                      role="group"
+                                      aria-label="Delivery destination"
+                                    >
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        className={`destination-choice ${destination === "Mombasa" ? "is-selected" : ""}`}
+                                        aria-pressed={destination === "Mombasa"}
+                                        onClick={() => editAddress(setDestination)("Mombasa")}
+                                      >
+                                        <span className="destination-choice__title">Mombasa</span>
+                                        <span className="destination-choice__detail">
+                                          Within the city
+                                        </span>
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        className={`destination-choice ${destination === "Other in Kenya" ? "is-selected" : ""}`}
+                                        aria-pressed={destination === "Other in Kenya"}
+                                        onClick={() =>
+                                          editAddress(setDestination)("Other in Kenya")
+                                        }
+                                      >
+                                        <span className="destination-choice__title">
+                                          Other in Kenya
+                                        </span>
+                                        <span className="destination-choice__detail">
+                                          Domestic delivery
+                                        </span>
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        className={`destination-choice ${destination === "Outside Kenya" ? "is-selected" : ""}`}
+                                        aria-pressed={destination === "Outside Kenya"}
+                                        onClick={() => editAddress(setDestination)("Outside Kenya")}
+                                      >
+                                        <span className="destination-choice__title">
+                                          Outside Kenya
+                                        </span>
+                                        <span className="destination-choice__detail">
+                                          Regional delivery
+                                        </span>
+                                      </Button>
+                                    </div>
+                                  </div>
+                                  {destination === "Outside Kenya" && (
+                                    <div>
+                                      <Label>Country</Label>
+                                      <div
+                                        className="country-options"
+                                        role="group"
+                                        aria-label="Delivery country"
+                                      >
+                                        {DELIVERY_COUNTRIES.map((deliveryCountry) => (
+                                          <Button
+                                            key={deliveryCountry}
+                                            type="button"
+                                            variant="outline"
+                                            className={`country-choice ${country === deliveryCountry ? "is-selected" : ""}`}
+                                            aria-pressed={country === deliveryCountry}
+                                            onClick={() => editAddress(setCountry)(deliveryCountry)}
+                                          >
+                                            {deliveryCountry}
+                                          </Button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                  <div>
+                                    <Label htmlFor="checkout-name">Recipient full name</Label>
+                                    <Input
+                                      id="checkout-name"
+                                      required
+                                      maxLength={100}
+                                      autoComplete="name"
+                                      value={name}
+                                      onChange={(event) => editAddress(setName)(event.target.value)}
+                                    />
+                                    <FieldError error={checkoutError} name="fullName" />
+                                  </div>
+                                  <div>
+                                    <Label htmlFor="checkout-phone">Phone number</Label>
+                                    <Input
+                                      id="checkout-phone"
+                                      type="tel"
+                                      required
+                                      autoComplete="tel"
+                                      placeholder="+254700000000"
+                                      value={phone}
+                                      onChange={(event) =>
+                                        editAddress(setPhone)(event.target.value)
+                                      }
+                                    />
+                                    <FieldError error={checkoutError} name="phoneNo" />
+                                  </div>
+                                  <div>
+                                    <Label htmlFor="checkout-address">Street address</Label>
+                                    <Input
+                                      id="checkout-address"
+                                      required
+                                      maxLength={200}
+                                      autoComplete="street-address"
+                                      value={address}
+                                      onChange={(event) =>
+                                        editAddress(setAddress)(event.target.value)
+                                      }
+                                    />
+                                    <FieldError error={checkoutError} name="street" />
+                                  </div>
+                                  {destination !== "Mombasa" && (
+                                    <div>
+                                      <Label htmlFor="checkout-city">City</Label>
+                                      <Input
+                                        id="checkout-city"
+                                        required
+                                        maxLength={50}
+                                        autoComplete="address-level2"
+                                        value={city}
+                                        onChange={(event) =>
+                                          editAddress(setCity)(event.target.value)
+                                        }
+                                      />
+                                      <FieldError error={checkoutError} name="city" />
+                                    </div>
+                                  )}
+                                  <div>
+                                    <Label htmlFor="checkout-postal">
+                                      Postal code{" "}
+                                      <span className="text-muted-foreground">(optional)</span>
+                                    </Label>
+                                    <Input
+                                      id="checkout-postal"
+                                      maxLength={50}
+                                      autoComplete="postal-code"
+                                      value={postal}
+                                      onChange={(event) =>
+                                        editAddress(setPostal)(event.target.value)
+                                      }
+                                    />
+                                    <FieldError error={checkoutError} name="postalCode" />
+                                  </div>
+                                </>
+                              )}
+                            </section>
+                            <section>
+                              <p className="eyebrow mb-3">03 — PAYMENT</p>
+                              <div className="rounded border border-border bg-muted/40 p-4">
+                                <p className="font-medium">Paystack</p>
+                                <p className="mt-1 text-sm text-muted-foreground">
+                                  Payment is completed on Paystack. Card details are not collected
+                                  here.
+                                </p>
+                              </div>
+                            </section>
+                            <FormError
+                              error={checkoutError}
+                              fields={[
+                                "guestEmail",
+                                "fullName",
+                                "phoneNo",
+                                "street",
+                                "city",
+                                "postalCode",
+                              ]}
+                            />
+                            <PriceSummary
+                              subtotal={subtotal}
+                              promo={promoSavings}
+                              shipping={shipping}
+                              total={total}
+                            />
+                            <Button
+                              type="submit"
+                              className="w-full"
+                              disabled={placeOrderMutation.isPending || !lines.length}
+                            >
+                              {placeOrderMutation.isPending
+                                ? "Placing your order…"
+                                : `Place order · ${money(total)}`}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="w-full"
+                              onClick={() => setCheckout(false)}
+                            >
+                              Return to bag
+                            </Button>
+                          </form>
                         )}
-                      </section>
-                      <section>
-                        <p className="eyebrow mb-3">03 — PAYMENT</p>
-                        <div className="rounded border border-border bg-muted/40 p-4">
-                          <p className="font-medium">Paystack</p>
-                          <p className="mt-1 text-sm text-muted-foreground">
-                            Payment is completed on Paystack. Card details are not collected here.
-                          </p>
-                        </div>
-                      </section>
-                      <FormError
-                        error={checkoutError}
-                        fields={[
-                          "guestEmail",
-                          "fullName",
-                          "phoneNo",
-                          "street",
-                          "city",
-                          "postalCode",
-                        ]}
-                      />
-                      <PriceSummary
-                        subtotal={subtotal}
-                        promo={promoSavings}
-                        shipping={shipping}
-                        total={total}
-                      />
-                      <Button
-                        type="submit"
-                        className="w-full"
-                        disabled={placeOrderMutation.isPending || !lines.length}
-                      >
-                        {placeOrderMutation.isPending
-                          ? "Placing your order…"
-                          : `Place order · ${money(total)}`}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="w-full"
-                        onClick={() => setCheckout(false)}
-                      >
-                        Return to bag
-                      </Button>
-                    </form>
-                  )}
-                </>
-              )}
+                      </>
+                    )
+                  }
+                </RenderInBoundary>
+              </SectionBoundary>
             </SheetContent>
           </Sheet>
         </div>
@@ -843,6 +877,24 @@ export function StoreHeader() {
 }
 
 /** Bag totals are an estimate; the API computes the amount charged when the order is placed. */
+function BagCrashed({ reset }: { error: unknown; reset: () => void }) {
+  return (
+    <div
+      className="flex min-h-[60vh] flex-col items-center justify-center text-center"
+      role="alert"
+    >
+      <p className="eyebrow">YOUR BAG</p>
+      <SheetTitle className="mt-3 text-3xl">The bag didn't load.</SheetTitle>
+      <SheetDescription className="mt-3 max-w-xs">
+        Your pieces are still saved. Please try again.
+      </SheetDescription>
+      <Button className="mt-6" variant="outline" onClick={reset}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 function PriceSummary({
   subtotal,
   promo,

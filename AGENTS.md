@@ -36,4 +36,5 @@ use the editor.
 - Never store session tokens or the guest id in localStorage/sessionStorage; the guest cart rides on the API's guestID cookie.
 - Keep request/response types in `src/lib/api/types.ts`, field-for-field from `docs/api/swagger.json`, and pure request builders in `src/lib/contracts.ts`, so forms match the API contract.
 - Show API errors with `FormError` / `FieldError` (`src/components/ErrorText.tsx`) or `toastError` (`src/lib/notify.ts`): message, the API's `hint`, field errors on their inputs, and the trace reference for 5xx.
+- Frontend failures never reach users raw: route `errorComponent`s and `SectionBoundary` (`src/components/ErrorScreen.tsx`) catch crashes, the global QueryCache/MutationCache handlers (`src/lib/api/query-client.ts`) toast failures (mark a mutation `meta: { inlineError: true }` when its form shows the error), `GlobalErrorListener` catches window errors and unhandled rejections, and `logError` (`src/lib/log.ts`) logs to the console in development only.
 - Keep customer-facing shopping routes separate from the owner management route (`/admin`, Admin role only), because owner operations are not part of customer account flows.

@@ -33,6 +33,7 @@ export function AdminsPanel() {
       );
     },
     onError: (createError) => setError(createError),
+    meta: { inlineError: true },
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {

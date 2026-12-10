@@ -31,6 +31,7 @@ import { AdminsPanel } from "@/components/admin/AdminsPanel";
 import { RefundsPanel } from "@/components/admin/RefundsPanel";
 import { isValidEmail } from "@/lib/accounts";
 import { FieldError, FormError } from "@/components/ErrorText";
+import { AdminErrorComponent, SectionBoundary } from "@/components/ErrorScreen";
 import { authApi } from "@/lib/api/endpoints";
 import {
   displayName,
@@ -59,6 +60,7 @@ export const Route = createFileRoute("/admin")({
     ],
   }),
   component: AdminGate,
+  errorComponent: AdminErrorComponent,
 });
 
 const navItems: { value: AdminTab; label: string; icon: typeof LayoutDashboard }[] = [
@@ -235,15 +237,18 @@ function AdminPage({ onLock, adminName }: { onLock: () => void; adminName: strin
             </span>
           </div>
         </div>
-        {tab === "overview" && <OverviewPanel onNavigate={setTab} />}
-        {tab === "products" && <ProductsPanel />}
-        {tab === "orders" && <OrdersPanel />}
-        {tab === "refunds" && <RefundsPanel />}
-        {tab === "categories" && <CollectionsPanel />}
-        {tab === "customers" && <CustomersPanel />}
-        {tab === "admins" && <AdminsPanel />}
-        {tab === "offers" && <OffersPanel />}
-        {tab === "settings" && <SettingsPanel />}
+        {/* A crash in one panel stays in that panel; key resets it when another tab opens. */}
+        <SectionBoundary key={tab} name={`admin-${tab}`}>
+          {tab === "overview" && <OverviewPanel onNavigate={setTab} />}
+          {tab === "products" && <ProductsPanel />}
+          {tab === "orders" && <OrdersPanel />}
+          {tab === "refunds" && <RefundsPanel />}
+          {tab === "categories" && <CollectionsPanel />}
+          {tab === "customers" && <CustomersPanel />}
+          {tab === "admins" && <AdminsPanel />}
+          {tab === "offers" && <OffersPanel />}
+          {tab === "settings" && <SettingsPanel />}
+        </SectionBoundary>
       </main>
     </div>
   );

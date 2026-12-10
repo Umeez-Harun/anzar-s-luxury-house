@@ -18,7 +18,6 @@ import { ConfirmAction, Field, LoadState, Metric } from "@/components/admin/shar
 import { FormError } from "@/components/ErrorText";
 import { ProductFlow } from "@/components/admin/ProductFlow";
 import { isApiError } from "@/lib/api/client";
-import { toastError } from "@/lib/notify";
 import { categoryApi, couponApi, orderApi, productApi, settingsApi } from "@/lib/api/endpoints";
 import {
   invalidateCatalogue,
@@ -204,7 +203,6 @@ export function ProductsPanel() {
       invalidateCatalogue(queryClient, product.id);
       toast.success(`${product.name} restored.`);
     },
-    onError: (restoreError) => toastError(restoreError),
   });
 
   return (
@@ -358,7 +356,6 @@ export function OrderTable({ orders }: { orders: OrderResponse[] }) {
       void refresh();
       toast.success(`Order ${shortId(order.id)} is now ${order.status}.`);
     },
-    onError: (error) => toastError(error),
   });
 
   return (
@@ -505,6 +502,7 @@ export function CollectionsPanel() {
       toast.success(`${category.name} added.`);
     },
     onError: (addError) => setError(addError),
+    meta: { inlineError: true },
   });
 
   const remove = useMutation({
@@ -513,7 +511,6 @@ export function CollectionsPanel() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.categories });
       toast.success("Collection removed.");
     },
-    onError: (removeError) => toastError(removeError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -693,13 +690,13 @@ export function OffersPanel() {
       toast.success(`Code ${coupon.code ?? ""} created.`);
     },
     onError: (addError) => setError(addError),
+    meta: { inlineError: true },
   });
 
   const toggle = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
       active ? couponApi.deactivate(id) : couponApi.reactivate(id),
     onSuccess: () => void refresh(),
-    onError: (toggleError) => toastError(toggleError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -906,7 +903,6 @@ export function SettingsPanel() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
       toast.success("Store settings saved.");
     },
-    onError: (error) => toastError(error),
   });
 
   function saveSettings(event: React.FormEvent<HTMLFormElement>) {

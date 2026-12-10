@@ -1,8 +1,25 @@
 import { API_BASE_URL } from "@/lib/config";
 import type { ApiErrorResponse } from "@/lib/api/types";
 
+/**
+ * How a call failed: an HTTP error answer from the API, or one of the ways it never answered
+ * (no connection, the API or tunnel unreachable, or no answer within the timeout).
+ */
+export type ApiErrorKind = "http" | "offline" | "unreachable" | "timeout";
+
+export const NETWORK_MESSAGES: Record<Exclude<ApiErrorKind, "http">, string> = {
+  offline: "You're offline. Check your connection and try again.",
+  unreachable: "Can't reach the store right now. Check your connection and try again.",
+  timeout: "The store is taking too long to answer. Please try again.",
+};
+
+/** Default time a call may take; image uploads get longer (see imageApi). */
+export const REQUEST_TIMEOUT_MS = 20_000;
+export const UPLOAD_TIMEOUT_MS = 60_000;
+
 /** The one error type every API call throws. `status` is 0 when the API could not be reached. */
 export class ApiError extends Error {
+  readonly kind: ApiErrorKind;
   readonly status: number;
   readonly title: string | undefined;
   readonly detail: string | undefined;
@@ -25,10 +42,12 @@ export class ApiError extends Error {
       traceId?: string | undefined;
       fieldErrors?: Record<string, string[]>;
       retryAfterSeconds?: number | undefined;
+      kind?: ApiErrorKind;
     } = {},
   ) {
     super(message);
     this.name = "ApiError";
+    this.kind = extra.kind ?? "http";
     this.status = status;
     this.title = extra.title;
     this.detail = extra.detail;
@@ -43,10 +62,26 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
 
-/** A message that can be shown to a shopper or the owner for any thrown value. */
-export function errorMessage(error: unknown, fallback = "Something went wrong. Please try again.") {
+/** The call never got an answer: offline, unreachable or timed out. */
+export function isNetworkError(error: unknown): error is ApiError {
+  return isApiError(error) && error.kind !== "http";
+}
+
+export function networkError(kind: Exclude<ApiErrorKind, "http">) {
+  return new ApiError(0, NETWORK_MESSAGES[kind], { kind });
+}
+
+export const GENERIC_ERROR_MESSAGE = "Something went wrong. Please try again.";
+
+/**
+ * A message that is safe to show for any thrown value. Only text the app wrote itself is shown:
+ * strings from its own checks and ApiError messages (built by the parser below). Anything else,
+ * such as a TypeError from a bug, becomes the fallback; it is never shown raw.
+ */
+export function errorMessage(error: unknown, fallback = GENERIC_ERROR_MESSAGE) {
   if (typeof error === "string") return error || fallback;
-  return error instanceof Error && error.message ? error.message : fallback;
+  if (isApiError(error)) return error.message || fallback;
+  return fallback;
 }
 
 /** "Field.Sub[0].Name" → "name": API field keys compared with form field names. */
@@ -95,6 +130,8 @@ export type ApiRequestOptions = {
   body?: unknown;
   query?: Record<string, QueryValue>;
   signal?: AbortSignal;
+  /** Abort the call after this many ms (default REQUEST_TIMEOUT_MS). */
+  timeoutMs?: number;
   /** Internal: set on the retry after a token refresh so a second 401 is final. */
   isRetry?: boolean;
 };
@@ -164,14 +201,40 @@ function send(path: string, options: ApiRequestOptions) {
     body = JSON.stringify(options.body);
   }
 
+  // One signal for both the caller's cancel and the timeout.
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  const onCallerAbort = () => controller.abort();
+  if (options.signal?.aborted) controller.abort();
+  else options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
   return fetch(buildUrl(path, options.query), {
     method,
     headers,
     body,
     // The browser stores and sends the API's session and guestID cookies itself.
     credentials: "include",
-    signal: options.signal ?? null,
-  });
+    signal: controller.signal,
+  })
+    .catch((error: unknown) => {
+      if (timedOut) throw networkError("timeout");
+      if (options.signal?.aborted) throw error; // the caller cancelled: pass the AbortError on
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      throw networkError(offline ? "offline" : "unreachable");
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onCallerAbort);
+    });
+}
+
+/** An HTML answer means a proxy or tunnel page (e.g. ngrok's "offline" page), not the API. */
+function isHtmlResponse(response: Response) {
+  return (response.headers.get("content-type") ?? "").includes("text/html");
 }
 
 async function readBody(response: Response): Promise<unknown> {
@@ -268,9 +331,12 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   try {
     response = await send(path, options);
   } catch (error) {
+    if (isApiError(error)) throw error;
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new ApiError(0, "We couldn't reach the store. Check your connection and try again.");
+    throw networkError("unreachable");
   }
+
+  if (isHtmlResponse(response)) throw networkError("unreachable");
 
   if (response.status === 401 && !NO_REFRESH_PATHS.includes(path)) {
     if (!options.isRetry && (await refreshSession())) {

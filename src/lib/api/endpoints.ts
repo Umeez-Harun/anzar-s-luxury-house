@@ -1,6 +1,6 @@
 // One function per API route the app uses. Paths are relative to API_BASE_URL (which ends in /api).
 // The guest cart and guest orders ride on the API's guestID cookie: no guest id appears in a URL.
-import { apiRequest, fetchAllPages } from "@/lib/api/client";
+import { apiRequest, fetchAllPages, UPLOAD_TIMEOUT_MS } from "@/lib/api/client";
 import type {
   AddressAddRequest,
   AddressResponse,
@@ -107,7 +107,11 @@ export const imageApi = {
     form.append("productID", request.productID);
     form.append("image", request.image, request.image.name);
     form.append("isPrimary", String(request.isPrimary));
-    return apiRequest<ImageResponse>("/images", { method: "POST", body: form });
+    return apiRequest<ImageResponse>("/images", {
+      method: "POST",
+      body: form,
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+    });
   },
   remove: (imageID: string) => apiRequest<void>(`/images/${id(imageID)}`, { method: "DELETE" }),
 };

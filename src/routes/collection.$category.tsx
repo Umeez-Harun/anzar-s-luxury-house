@@ -13,8 +13,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
+import { NotFoundContent } from "@/components/ErrorScreen";
 import { FormError } from "@/components/ErrorText";
-import { toastError } from "@/lib/notify";
 import { queryKeys, useAddToCart, useCategories, useCategoryProducts } from "@/lib/api/queries";
 import type { CartResponse, ProductResponse, VariantResponse } from "@/lib/api/types";
 import {
@@ -98,7 +98,6 @@ function CollectionPage() {
               new CustomEvent("anzars:open-bag", { detail: { checkout: true } }),
             );
         },
-        onError: (error) => toastError(error),
       },
     );
   }
@@ -112,6 +111,8 @@ function CollectionPage() {
   const selectedVariant = selected?.variants?.find((variant) => variant.id === selectedVariantID);
   const loading = categoriesQuery.isLoading || productsQuery.isLoading;
   const error = categoriesQuery.error ?? productsQuery.error;
+  // The collection list loaded and this id isn't in it: an unknown URL, not a failed load.
+  const missing = categoriesQuery.isSuccess && !collection;
 
   return (
     <div className="store-shell">
@@ -129,6 +130,11 @@ function CollectionPage() {
             <p className="eyebrow">THE ANZAR'S COLLECTION</p>
             <p>Opening the collection…</p>
           </section>
+        ) : missing ? (
+          <NotFoundContent
+            title="This collection isn't here."
+            text="It may have been retired, or the link may be incomplete. The other collections are waiting."
+          />
         ) : error ? (
           <div className="empty-collection">
             <PackageCheck />
@@ -143,15 +149,7 @@ function CollectionPage() {
               Try again
             </Button>
           </div>
-        ) : !collection ? (
-          <div className="empty-collection">
-            <PackageCheck />
-            <p>This collection isn't available.</p>
-            <Link to="/">
-              Explore all collections <ArrowRight />
-            </Link>
-          </div>
-        ) : (
+        ) : !collection ? null : (
           <>
             <section className="collection-intro">
               <p className="eyebrow">THE ANZAR'S COLLECTION · 0{collectionIndex + 1}</p>
