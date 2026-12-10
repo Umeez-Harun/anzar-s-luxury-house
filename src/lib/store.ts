@@ -30,8 +30,20 @@ export type Promo = {
   minimumOrderAmount?: number;
   maximumDiscountAmount?: number;
 };
-export type ProductVariant = { id: string; productID: string; size: string; color: string; stock: number };
-export type ProductImage = { id: string; productID: string; src: string; fileName: string; isPrimary: boolean };
+export type ProductVariant = {
+  id: string;
+  productID: string;
+  size: string;
+  color: string;
+  stock: number;
+};
+export type ProductImage = {
+  id: string;
+  productID: string;
+  src: string;
+  fileName: string;
+  isPrimary: boolean;
+};
 export type OrderItem = { productId: string; name: string; quantity: number; unitPrice: number };
 export type Order = {
   id: string;
@@ -77,20 +89,112 @@ export const initialStore: StoreData = {
     { id: "footwear", name: "Footwear", image: footwearImage },
   ],
   products: [
-    { id: "jewel-01", name: "The Aurelia Hoops", categoryId: "jewellery", description: "Sculptural 18-karat gold vermeil hoops with a considered, weightless finish.", price: 385, stock: 18, volumeDiscount: true, image: jewelleryImage, archived: false },
-    { id: "jewel-02", name: "Sol Pendant", categoryId: "jewellery", description: "A softly hammered pendant suspended from a fine 18-karat gold vermeil chain.", price: 420, salePrice: 360, stock: 8, volumeDiscount: true, image: jewelleryImage, archived: false },
-    { id: "bag-01", name: "The No. 8 Shoulder Bag", categoryId: "handbags", description: "A softly structured shoulder bag in supple Italian leather, finished with brushed brass.", price: 1280, stock: 6, volumeDiscount: false, image: handbagImage, archived: false },
-    { id: "bag-02", name: "Mini Sera Bag", categoryId: "handbags", description: "An evening silhouette in wine-coloured calfskin with a hand-finished clasp.", price: 895, stock: 0, volumeDiscount: false, image: handbagImage, archived: false },
-    { id: "wear-01", name: "Silk Column Blouse", categoryId: "ready", description: "A fluid silk blouse with a sculpted collar and softly gathered cuff.", price: 540, stock: 12, volumeDiscount: true, image: readyToWearImage, archived: false },
-    { id: "wear-02", name: "The Atelier Trouser", categoryId: "ready", description: "A straight-leg tailored trouser in responsibly sourced Italian wool.", price: 690, stock: 5, volumeDiscount: false, image: readyToWearImage, archived: false },
-    { id: "shoe-01", name: "Sculpted Slingback", categoryId: "footwear", description: "A pointed leather slingback on a distinctive, balanced sculptural heel.", price: 760, stock: 9, volumeDiscount: false, image: footwearImage, archived: false },
-    { id: "shoe-02", name: "Amina Leather Flat", categoryId: "footwear", description: "An understated leather flat with a fine buckle and cushioned sole.", price: 520, salePrice: 440, stock: 14, volumeDiscount: false, image: footwearImage, archived: false },
+    {
+      id: "jewel-01",
+      name: "The Aurelia Hoops",
+      categoryId: "jewellery",
+      description: "Sculptural 18-karat gold vermeil hoops with a considered, weightless finish.",
+      price: 385,
+      stock: 18,
+      volumeDiscount: true,
+      image: jewelleryImage,
+      archived: false,
+    },
+    {
+      id: "jewel-02",
+      name: "Sol Pendant",
+      categoryId: "jewellery",
+      description: "A softly hammered pendant suspended from a fine 18-karat gold vermeil chain.",
+      price: 420,
+      salePrice: 360,
+      stock: 8,
+      volumeDiscount: true,
+      image: jewelleryImage,
+      archived: false,
+    },
+    {
+      id: "bag-01",
+      name: "The No. 8 Shoulder Bag",
+      categoryId: "handbags",
+      description:
+        "A softly structured shoulder bag in supple Italian leather, finished with brushed brass.",
+      price: 1280,
+      stock: 6,
+      volumeDiscount: false,
+      image: handbagImage,
+      archived: false,
+    },
+    {
+      id: "bag-02",
+      name: "Mini Sera Bag",
+      categoryId: "handbags",
+      description: "An evening silhouette in wine-coloured calfskin with a hand-finished clasp.",
+      price: 895,
+      stock: 0,
+      volumeDiscount: false,
+      image: handbagImage,
+      archived: false,
+    },
+    {
+      id: "wear-01",
+      name: "Silk Column Blouse",
+      categoryId: "ready",
+      description: "A fluid silk blouse with a sculpted collar and softly gathered cuff.",
+      price: 540,
+      stock: 12,
+      volumeDiscount: true,
+      image: readyToWearImage,
+      archived: false,
+    },
+    {
+      id: "wear-02",
+      name: "The Atelier Trouser",
+      categoryId: "ready",
+      description: "A straight-leg tailored trouser in responsibly sourced Italian wool.",
+      price: 690,
+      stock: 5,
+      volumeDiscount: false,
+      image: readyToWearImage,
+      archived: false,
+    },
+    {
+      id: "shoe-01",
+      name: "Sculpted Slingback",
+      categoryId: "footwear",
+      description: "A pointed leather slingback on a distinctive, balanced sculptural heel.",
+      price: 760,
+      stock: 9,
+      volumeDiscount: false,
+      image: footwearImage,
+      archived: false,
+    },
+    {
+      id: "shoe-02",
+      name: "Amina Leather Flat",
+      categoryId: "footwear",
+      description: "An understated leather flat with a fine buckle and cushioned sole.",
+      price: 520,
+      salePrice: 440,
+      stock: 14,
+      volumeDiscount: false,
+      image: footwearImage,
+      archived: false,
+    },
   ],
   variants: [],
   images: [],
   orders: [],
   promos: [
-    { id: "promo-welcome", code: "WELCOME10", kind: "percent", value: 10, usageLimit: 100, used: 0, expiresAt: "2027-12-31", active: true },
+    {
+      id: "promo-welcome",
+      code: "WELCOME10",
+      kind: "percent",
+      value: 10,
+      usageLimit: 100,
+      used: 0,
+      expiresAt: "2027-12-31",
+      active: true,
+    },
   ],
   settings: {
     storeName: "Anzar's",
@@ -113,8 +217,11 @@ export function readStore(): StoreData {
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (!stored) return initialStore;
     const parsed = JSON.parse(stored) as Partial<StoreData>;
-    const storedSettings = parsed.settings as (Partial<StoreData["settings"]> & { supportEmail?: string; shippingFee?: number }) | undefined;
-    const legacyShippingFee = storedSettings?.shippingFee ?? initialStore.settings.shippingWithinCity;
+    const storedSettings = parsed.settings as
+      | (Partial<StoreData["settings"]> & { supportEmail?: string; shippingFee?: number })
+      | undefined;
+    const legacyShippingFee =
+      storedSettings?.shippingFee ?? initialStore.settings.shippingWithinCity;
     return {
       ...initialStore,
       ...parsed,
@@ -170,7 +277,10 @@ export function validPromo(code: string, promos: Promo[], now = new Date()) {
 export function promoDiscountTotal(subtotal: number, promo?: Promo) {
   if (!promo || subtotal <= 0) return 0;
   if (subtotal < (promo.minimumOrderAmount ?? 0)) return 0;
-  const discount = Math.min(subtotal, promo.kind === "percent" ? subtotal * (promo.value / 100) : promo.value);
+  const discount = Math.min(
+    subtotal,
+    promo.kind === "percent" ? subtotal * (promo.value / 100) : promo.value,
+  );
   return promo.maximumDiscountAmount && promo.maximumDiscountAmount > 0
     ? Math.min(discount, promo.maximumDiscountAmount)
     : discount;

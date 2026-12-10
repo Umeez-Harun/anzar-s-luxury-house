@@ -110,7 +110,12 @@ export function buildVariantAddRequest(
   color: string,
   stock: number,
 ): VariantAddRequest {
-  return { productID, size: size.trim(), color: color.trim(), stock: Math.max(0, Math.trunc(stock)) };
+  return {
+    productID,
+    size: size.trim(),
+    color: color.trim(),
+    stock: Math.max(0, Math.trunc(stock)),
+  };
 }
 
 export function buildCategoryAddRequest(input: CategoryAddRequest): CategoryAddRequest {
@@ -138,17 +143,25 @@ export function buildAddressAddRequest(input: AddressAddRequest): AddressAddRequ
   };
 }
 
-export function buildImageAddRequest(productID: string, image: File, isPrimary: boolean): ImageAddRequest {
+export function buildImageAddRequest(
+  productID: string,
+  image: File,
+  isPrimary: boolean,
+): ImageAddRequest {
   return { productID, image, isPrimary };
 }
 
-export function buildOrderAddRequest(input: Omit<OrderAddRequest, "addressAddRequest" | "addressID"> & Partial<Pick<OrderAddRequest, "addressAddRequest" | "addressID">>): OrderAddRequest {
+export function buildOrderAddRequest(
+  input: Omit<OrderAddRequest, "addressAddRequest" | "addressID"> &
+    Partial<Pick<OrderAddRequest, "addressAddRequest" | "addressID">>,
+): OrderAddRequest {
   return {
     coupon: input.coupon,
     guestEmail: input.guestEmail,
     DeliveryMethod: input.DeliveryMethod,
     addressID: input.addressID ?? null,
-    addressAddRequest: input.DeliveryMethod === "delivery" ? input.addressAddRequest ?? null : null,
+    addressAddRequest:
+      input.DeliveryMethod === "delivery" ? (input.addressAddRequest ?? null) : null,
   };
 }
 
@@ -168,7 +181,10 @@ export function buildStoreAddRequest(input: StoreAddRequest): StoreAddRequest {
 export function deliveryShippingAmount(
   method: DeliveryMethod,
   destination: DeliveryDestination,
-  settings: Pick<StoreAddRequest, "shippingWithinCity" | "shippingWithinCountry" | "shippingOutsideCountry">,
+  settings: Pick<
+    StoreAddRequest,
+    "shippingWithinCity" | "shippingWithinCountry" | "shippingOutsideCountry"
+  >,
 ) {
   if (method === "In Store Pick-up") return 0;
   if (destination === "Mombasa") return settings.shippingWithinCity;

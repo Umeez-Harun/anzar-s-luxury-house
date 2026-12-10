@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { initialStore, readStore, STORAGE_KEY, type CartLine, type StoreData } from "@/lib/store";
 
 type StoreContextValue = {
@@ -28,14 +36,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setData = useCallback((next: StoreData | ((previous: StoreData) => StoreData)) => {
     setDataState((previous) => {
       const updated = typeof next === "function" ? next(previous) : next;
-      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated)); } catch { /* storage may be full or disabled */ }
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        /* storage may be full or disabled */
+      }
       return updated;
     });
   }, []);
   const setCart = useCallback((next: CartLine[] | ((previous: CartLine[]) => CartLine[])) => {
     setCartState((previous) => {
       const updated = typeof next === "function" ? next(previous) : next;
-      try { window.localStorage.setItem(`${STORAGE_KEY}-bag`, JSON.stringify(updated)); } catch { /* storage may be disabled */ }
+      try {
+        window.localStorage.setItem(`${STORAGE_KEY}-bag`, JSON.stringify(updated));
+      } catch {
+        /* storage may be disabled */
+      }
       return updated;
     });
   }, []);

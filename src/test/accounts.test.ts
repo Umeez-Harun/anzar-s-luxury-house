@@ -8,13 +8,21 @@ describe("order email", () => {
 });
 
 describe("account passwords", () => {
-  it("rejects passwords shorter than 8 characters", () => expect(passwordProblem("abc12")).not.toBe(""));
-  it("accepts a letter-and-number password of 8+", () => expect(passwordProblem("atelier2026")).toBe(""));
+  it("rejects passwords shorter than 8 characters", () =>
+    expect(passwordProblem("abc12")).not.toBe(""));
+  it("accepts a letter-and-number password of 8+", () =>
+    expect(passwordProblem("atelier2026")).toBe(""));
 });
 
 describe("public sign-up request", () => {
   it("always submits the fixed Customer role", () => {
-    const request = buildUserAddRequest({ firstName: "Amina", lastName: "Hassan", email: "amina@example.com", password: "atelier2026", confirmPassword: "atelier2026" });
+    const request = buildUserAddRequest({
+      firstName: "Amina",
+      lastName: "Hassan",
+      email: "amina@example.com",
+      password: "atelier2026",
+      confirmPassword: "atelier2026",
+    });
     expect(request.role).toBe("Customer");
   });
 });
