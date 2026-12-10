@@ -34,23 +34,25 @@ npm run dev
 The store reads and writes all of its data through the ECom API. The endpoints the app uses, and
 how it calls them, are listed in [`docs/api/ENDPOINTS.md`](docs/api/ENDPOINTS.md).
 
-### Changing the API address for deployment
+### Where the API's address lives
 
-The API's base URL is read in one place, `src/lib/config.ts`, from the `VITE_API_BASE_URL`
-environment variable (it must end in `/api`). Without it, the development tunnel is used.
+Only in `VITE_API_BASE_URL`, set in the committed `.env` (the development tunnel). To use another
+address on your machine, copy `.env.example` to `.env.local` and set it there; Vite inlines the
+value at build time. It is not a secret.
 
-1. Copy `.env.example` to `.env.local` (or set the variable in your host's build settings).
-2. Set `VITE_API_BASE_URL=https://your-api.example.com/api`.
-3. Rebuild (`bun run build`): Vite inlines the value at build time.
+### Local development: the `/api` proxy
 
-The API must allow the site's exact origin with credentials (CORS `AllowCredentials`, the backend's
-`Cors:Origins` setting) and send its cookies as `SameSite=None; Secure`. Browsers that block
-third-party cookies (Safari) may still drop them unless the API is served from the same site as the
-store, for example `api.yourdomain.com` next to `yourdomain.com`.
+The session lives in the API's HttpOnly cookies. Called from `http://localhost:8080`, an API on
+another site (the ngrok tunnel) is third-party, and browsers block or drop its cookies: sign-in
+then "succeeds" but `/Auth/me` answers 401. So in development the browser never calls the tunnel:
 
-### Local development
+- the app calls `/api/...` on the dev server itself (`src/lib/config.ts`);
+- the dev server forwards `/api` to `VITE_API_BASE_URL` (`vite.config.ts`, with `changeOrigin`,
+  TLS checks on, and the `ngrok-skip-browser-warning` header);
+- it rewrites each `Set-Cookie` for `http://localhost` (`src/lib/dev-proxy.ts`): no `Domain`, no
+  `Secure`, and `SameSite=None` becomes `Lax`, so the cookies are ordinary first-party cookies.
 
-The backend currently allows `http://localhost:8080` only, so run the dev server on that origin:
+Run the dev server on `http://localhost:8080` (the port the backend's CORS setting allows):
 
 ```sh
 bun install
@@ -60,3 +62,21 @@ bun run lint
 bunx tsc --noEmit  # type check
 bunx vitest run    # tests
 ```
+
+### Production: keep the API on the store's site
+
+The proxy above exists only in development. In production the browser must also see the API as
+first-party, or sign-in fails the same way (Safari and Firefox block third-party cookies, and so
+does Chrome in many setups). Either:
+
+1. **Serve the API from the same site**, e.g. the store at `anzars.com` and the API at
+   `api.anzars.com`, and set `VITE_API_BASE_URL=https://api.anzars.com/api`. The API must allow the
+   store's exact origin with credentials (`Cors:Origins`) and send its cookies `Secure` with
+   `SameSite=Lax` (or `None`); or
+2. **Put a reverse proxy in front of the API at `/api` on the store's own host** (the hosting
+   platform's routing rules or a small edge function) and leave `VITE_API_BASE_URL` empty: the app
+   then calls `/api` on its own origin, and no CORS is needed. The proxy must pass `Set-Cookie`
+   through and not set a different cookie `Domain`.
+
+Pointing a production build at a tunnel or any API on another site brings the sign-in bug back.
+

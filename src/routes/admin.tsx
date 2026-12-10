@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import {
   ArrowLeft,
   ClipboardList,
@@ -36,12 +37,11 @@ import { authApi } from "@/lib/api/endpoints";
 import {
   displayName,
   isAdmin,
-  queryKeys,
   resetSessionData,
+  signInAndLoadSession,
   useAdminOrders,
   useMe,
 } from "@/lib/api/queries";
-import type { MeResponse } from "@/lib/api/types";
 import { buildSignInRequest } from "@/lib/contracts";
 
 export const Route = createFileRoute("/admin")({
@@ -78,6 +78,7 @@ const navItems: { value: AdminTab; label: string; icon: typeof LayoutDashboard }
 /** The atelier opens for an account whose /Auth/me roles include Admin. */
 function AdminGate() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const meQuery = useMe();
   const me = meQuery.data;
   const [email, setEmail] = useState("");
@@ -94,12 +95,13 @@ function AdminGate() {
     }
     setBusy(true);
     try {
-      await authApi.signIn(buildSignInRequest(email, password));
-      await resetSessionData(queryClient, undefined);
-      if (!isAdmin(queryClient.getQueryData<MeResponse | null>(queryKeys.me))) {
-        setError("This account doesn't have access to the atelier.");
-      }
+      // One sign-in for both: an Admin opens the atelier here, a client goes to their account.
+      const signedIn = await signInAndLoadSession(queryClient, buildSignInRequest(email, password));
       setPassword("");
+      if (!isAdmin(signedIn)) {
+        toast.message("Signed in. The atelier is only for owner accounts.");
+        await navigate({ to: "/account" });
+      }
     } catch (signInError) {
       setError(signInError);
     } finally {

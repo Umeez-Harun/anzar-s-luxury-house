@@ -8,7 +8,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { isApiError } from "@/lib/api/client";
+import { ApiError, isApiError } from "@/lib/api/client";
 import {
   addressApi,
   authApi,
@@ -25,6 +25,7 @@ import {
   RefundStatusValue,
   type CartResponse,
   type MeResponse,
+  type SignInRequest,
   type PaymentResponse,
   type ProductResponse,
   type RefundStatusName,
@@ -62,21 +63,50 @@ export function displayName(me: MeResponse | null | undefined) {
   return me?.name?.trim() || me?.email || "Client";
 }
 
-/** GET /Auth/me after every reload; a 401 means signed out (null), not an error. */
+/** GET /Auth/me; a 401 means signed out (null), not an error. */
+async function fetchMe(): Promise<MeResponse | null> {
+  try {
+    return await authApi.me();
+  } catch (error) {
+    if (isApiError(error) && error.status === 401) return null;
+    throw error;
+  }
+}
+
+/** Who is signed in, read again after every reload: the session itself lives in cookies. */
 export function useMe() {
   return useQuery({
     queryKey: queryKeys.me,
-    queryFn: async () => {
-      try {
-        return await authApi.me();
-      } catch (error) {
-        if (isApiError(error) && error.status === 401) return null;
-        throw error;
-      }
-    },
+    queryFn: fetchMe,
     staleTime: 5 * 60_000,
     retry: false,
   });
+}
+
+export const SESSION_NOT_KEPT_MESSAGE =
+  "Signed in, but your browser didn't keep the session. Allow cookies for this site and try again.";
+
+/**
+ * Signs in, then reads /Auth/me fresh. The sign-in answer alone doesn't prove a session: if the
+ * browser refused the session cookies, /me is a 401, and that must read as "cookies blocked",
+ * never as "this account has no access". Returns who signed in, for routing by role.
+ */
+export async function signInAndLoadSession(
+  queryClient: QueryClient,
+  request: SignInRequest,
+): Promise<MeResponse> {
+  await authApi.signIn(request);
+  const me = await queryClient.fetchQuery({
+    queryKey: queryKeys.me,
+    queryFn: fetchMe,
+    staleTime: 0,
+  });
+  if (!me) {
+    throw new ApiError(401, SESSION_NOT_KEPT_MESSAGE, { title: "Session not kept" });
+  }
+  await queryClient.invalidateQueries({ queryKey: queryKeys.account });
+  await queryClient.invalidateQueries({ queryKey: queryKeys.cart });
+  return me;
 }
 
 /** After sign-in, sign-out or an expired session: refresh who is signed in and their data. */

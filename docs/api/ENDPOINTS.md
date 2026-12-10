@@ -6,8 +6,9 @@ and response are in `src/lib/api/types.ts`; one function per route is in `src/li
 
 ## How the website calls the API
 
-- **Base URL:** `API_BASE_URL` from `src/lib/config.ts` (env `VITE_API_BASE_URL`). It ends in `/api`,
-  so the paths below are written without that prefix.
+- **Base URL:** `API_BASE_URL` from `src/lib/config.ts` (env `VITE_API_BASE_URL`, in `.env`). It ends
+  in `/api`, so the paths below are written without that prefix. In development it is the
+  same-origin `/api`, proxied by the dev server (README → Backend API).
 - **Every call** (`src/lib/api/client.ts`): `credentials: "include"`, `ngrok-skip-browser-warning: true`,
   `Accept: application/json`; JSON bodies send `Content-Type: application/json`.
 - **POST, PUT, PATCH, DELETE** also send `X-Requested-With: fetch` (the API answers 403 without it).

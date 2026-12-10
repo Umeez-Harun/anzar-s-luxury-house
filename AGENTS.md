@@ -31,7 +31,7 @@ use the editor.
 
 ## Application architecture
 - Storefront and atelier data come from the ECom API (see `docs/api/ENDPOINTS.md`). Every call goes through the one client in `src/lib/api/client.ts` (cookies via `credentials: "include"`, `X-Requested-With: fetch` on state-changing calls, one `ApiError` type, 401 → refresh once, then sign-out), because the session lives in the API's HttpOnly cookies.
-- The API's base URL lives only in `src/lib/config.ts` (`API_BASE_URL`, from `VITE_API_BASE_URL`).
+- The API's address lives only in `VITE_API_BASE_URL` (committed `.env`); `src/lib/config.ts` turns it into `API_BASE_URL`. In development the client always calls the same-origin `/api`, which the Vite dev server proxies to that address (`vite.config.ts`, cookie rewrite in `src/lib/dev-proxy.ts`), because the session cookies of an API on another site are third-party and browsers drop them. In production the API must be on the store's site or behind `/api` on its host (README → Backend API).
 - Make cookie-bearing calls in the browser only (React Query hooks in `src/lib/api/queries.ts`), never in SSR loaders or server functions, because the server would send none of the user's cookies.
 - Never store session tokens or the guest id in localStorage/sessionStorage; the guest cart rides on the API's guestID cookie.
 - Keep request/response types in `src/lib/api/types.ts`, field-for-field from `docs/api/swagger.json`, and pure request builders in `src/lib/contracts.ts`, so forms match the API contract.

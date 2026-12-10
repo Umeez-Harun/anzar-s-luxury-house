@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,15 @@ import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
 import { FieldError, FormError } from "@/components/ErrorText";
 import { isValidEmail, PASSWORD_RULES, passwordProblem } from "@/lib/accounts";
 import { authApi } from "@/lib/api/endpoints";
-import { displayName, resetSessionData, useMe, useMyOrders } from "@/lib/api/queries";
+import {
+  displayName,
+  isAdmin,
+  resetSessionData,
+  signInAndLoadSession,
+  useMe,
+  useMyOrders,
+} from "@/lib/api/queries";
+import type { MeResponse } from "@/lib/api/types";
 import { formatMoney as money, orderDate, shortId } from "@/lib/catalog";
 import { buildSignInRequest, buildUserAddRequest } from "@/lib/contracts";
 
@@ -35,6 +43,7 @@ export const Route = createFileRoute("/account")({
 
 function AccountPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const meQuery = useMe();
   const me = meQuery.data;
   const ordersQuery = useMyOrders(Boolean(me));
@@ -86,8 +95,9 @@ function AccountPage() {
           buildUserAddRequest({ firstName, lastName, email, password, confirmPassword }),
         );
       }
+      let signedIn: MeResponse;
       try {
-        await authApi.signIn(buildSignInRequest(email, password));
+        signedIn = await signInAndLoadSession(queryClient, buildSignInRequest(email, password));
       } catch (signInError) {
         if (mode === "register") {
           // The account exists; signing in may need a confirmed email first.
@@ -98,10 +108,10 @@ function AccountPage() {
         }
         throw signInError;
       }
-      // The session lives in the API's cookies; only who is signed in is read back.
-      await resetSessionData(queryClient, undefined);
       setPassword("");
       setConfirmPassword("");
+      // One sign-in for both: an Admin goes straight to the atelier.
+      if (isAdmin(signedIn)) await navigate({ to: "/admin" });
     } catch (submitError) {
       setError(submitError);
     } finally {
