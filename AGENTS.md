@@ -35,4 +35,5 @@ use the editor.
 - Make cookie-bearing calls in the browser only (React Query hooks in `src/lib/api/queries.ts`), never in SSR loaders or server functions, because the server would send none of the user's cookies.
 - Never store session tokens or the guest id in localStorage/sessionStorage; the guest cart rides on the API's guestID cookie.
 - Keep request/response types in `src/lib/api/types.ts`, field-for-field from `docs/api/swagger.json`, and pure request builders in `src/lib/contracts.ts`, so forms match the API contract.
+- Show API errors with `FormError` / `FieldError` (`src/components/ErrorText.tsx`) or `toastError` (`src/lib/notify.ts`): message, the API's `hint`, field errors on their inputs, and the trace reference for 5xx.
 - Keep customer-facing shopping routes separate from the owner management route (`/admin`, Admin role only), because owner operations are not part of customer account flows.

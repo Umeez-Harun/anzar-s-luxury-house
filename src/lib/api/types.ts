@@ -63,14 +63,19 @@ export type RoleName = "Customer" | "Admin";
 
 // ---------- Errors ----------
 
-export type ProblemDetails = {
-  type?: string | null;
-  title?: string | null;
-  status?: number | null;
-  detail?: string | null;
-  instance?: string | null;
+/** Every error the API returns (application/problem+json). `errors` only with field errors. */
+export type ApiErrorResponse = {
+  status: number;
+  title: string | null;
+  detail: string | null;
+  /** What the user can do about it. */
+  hint: string | null;
+  /** Field errors keyed by field name (or Identity error code). */
+  errors: Record<string, string[]> | null;
+  traceId: string | null;
 };
 
+/** Only the 200 answers of account-deactivate / account-reactivate still use these. */
 export type IdentityError = { code: string | null; description: string | null };
 export type IdentityResult = { succeeded: boolean; errors: IdentityError[] | null };
 

@@ -12,13 +12,25 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { errorMessage } from "@/lib/api/client";
+import { FieldError, FormError } from "@/components/ErrorText";
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+/** A labelled admin form field; with `error` and `name` it shows the API's message for it. */
+export function Field({
+  label,
+  children,
+  error,
+  name,
+}: {
+  label: string;
+  children: ReactNode;
+  error?: unknown;
+  name?: string;
+}) {
   return (
     <div className="admin-field">
       <Label>{label}</Label>
       {children}
+      {name && <FieldError error={error} name={name} />}
     </div>
   );
 }
@@ -73,7 +85,7 @@ export function LoadState({
   if (!error) return null;
   return (
     <div className="admin-empty" role="alert">
-      <p className="text-destructive">{errorMessage(error, "This couldn't be loaded.")}</p>
+      <FormError error={error} fallback="This couldn't be loaded." />
       <Button size="sm" variant="outline" className="mt-3" onClick={onRetry}>
         Try again
       </Button>
@@ -101,16 +113,16 @@ export function ConfirmAction({
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
 
   async function confirm() {
     setPending(true);
-    setError("");
+    setError(null);
     try {
       await onConfirm();
       setOpen(false);
     } catch (actionError) {
-      setError(errorMessage(actionError));
+      setError(actionError);
     } finally {
       setPending(false);
     }
@@ -122,7 +134,7 @@ export function ConfirmAction({
       onOpenChange={(next) => {
         if (pending) return;
         setOpen(next);
-        if (!next) setError("");
+        if (!next) setError(null);
       }}
     >
       <AlertDialogTrigger asChild>
@@ -135,11 +147,7 @@ export function ConfirmAction({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError error={error} />
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <Button onClick={() => void confirm()} disabled={pending}>

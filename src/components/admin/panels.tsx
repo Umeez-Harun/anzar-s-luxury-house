@@ -15,8 +15,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmAction, Field, LoadState, Metric } from "@/components/admin/shared";
+import { FormError } from "@/components/ErrorText";
 import { ProductFlow } from "@/components/admin/ProductFlow";
-import { errorMessage, isApiError } from "@/lib/api/client";
+import { isApiError } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { categoryApi, couponApi, orderApi, productApi, settingsApi } from "@/lib/api/endpoints";
 import {
   invalidateCatalogue,
@@ -62,6 +64,7 @@ export type AdminTab =
   | "refunds"
   | "categories"
   | "customers"
+  | "admins"
   | "offers"
   | "settings";
 
@@ -201,7 +204,7 @@ export function ProductsPanel() {
       invalidateCatalogue(queryClient, product.id);
       toast.success(`${product.name} restored.`);
     },
-    onError: (restoreError) => toast.error(errorMessage(restoreError)),
+    onError: (restoreError) => toastError(restoreError),
   });
 
   return (
@@ -355,7 +358,7 @@ export function OrderTable({ orders }: { orders: OrderResponse[] }) {
       void refresh();
       toast.success(`Order ${shortId(order.id)} is now ${order.status}.`);
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toastError(error),
   });
 
   return (
@@ -491,7 +494,7 @@ export function CollectionsPanel() {
   const { categoriesQuery, categories, products } = useCatalogue();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
 
   const add = useMutation({
     mutationFn: () => categoryApi.add(buildCategoryAddRequest({ name, description })),
@@ -501,7 +504,7 @@ export function CollectionsPanel() {
       setDescription("");
       toast.success(`${category.name} added.`);
     },
-    onError: (addError) => setError(errorMessage(addError)),
+    onError: (addError) => setError(addError),
   });
 
   const remove = useMutation({
@@ -510,12 +513,12 @@ export function CollectionsPanel() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.categories });
       toast.success("Collection removed.");
     },
-    onError: (removeError) => toast.error(errorMessage(removeError)),
+    onError: (removeError) => toastError(removeError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     const request = buildCategoryAddRequest({ name, description });
     if (!request.name || !request.description) return;
     if (categories.some((item) => item.name?.toLowerCase() === request.name.toLowerCase())) {
@@ -534,7 +537,7 @@ export function CollectionsPanel() {
         </div>
       </div>
       <form className="admin-inline-form" onSubmit={submit}>
-        <Field label="Collection name">
+        <Field label="Collection name" error={error} name="name">
           <Input
             placeholder="e.g. The Objects Collection"
             value={name}
@@ -542,7 +545,7 @@ export function CollectionsPanel() {
             required
           />
         </Field>
-        <Field label="Description">
+        <Field label="Description" error={error} name="description">
           <Input
             value={description}
             onChange={(event) => setDescription(event.target.value)}
@@ -553,11 +556,7 @@ export function CollectionsPanel() {
           <Plus /> {add.isPending ? "Adding…" : "Add collection"}
         </Button>
       </form>
-      {error && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FormError error={error} fields={["name", "description"]} />
       {categoriesQuery.isLoading || categoriesQuery.error ? (
         <LoadState
           loading={categoriesQuery.isLoading}
@@ -683,7 +682,7 @@ export function OffersPanel() {
   const queryClient = useQueryClient();
   const couponsQuery = useCoupons();
   const [draft, setDraft] = useState(EMPTY_COUPON);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.coupons });
 
   const add = useMutation({
@@ -693,19 +692,19 @@ export function OffersPanel() {
       setDraft(EMPTY_COUPON);
       toast.success(`Code ${coupon.code ?? ""} created.`);
     },
-    onError: (addError) => setError(errorMessage(addError)),
+    onError: (addError) => setError(addError),
   });
 
   const toggle = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
       active ? couponApi.deactivate(id) : couponApi.reactivate(id),
     onSuccess: () => void refresh(),
-    onError: (toggleError) => toast.error(errorMessage(toggleError)),
+    onError: (toggleError) => toastError(toggleError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     if (draft.discountType !== DiscountTypeValue.FreeShipping && draft.discountValue <= 0) {
       setError("Enter a discount value above zero.");
       return;
@@ -727,7 +726,7 @@ export function OffersPanel() {
       <form className="admin-form" onSubmit={submit}>
         <p className="eyebrow">CREATE A CODE</p>
         <div className="admin-form__grid">
-          <Field label="Discount type">
+          <Field label="Discount type" error={error} name="discountType">
             <select
               value={draft.discountType}
               onChange={(event) =>
@@ -739,7 +738,11 @@ export function OffersPanel() {
               <option value={DiscountTypeValue.FreeShipping}>Free shipping</option>
             </select>
           </Field>
-          <Field label={isFixed ? "Discount value" : "Percentage off"}>
+          <Field
+            label={isFixed ? "Discount value" : "Percentage off"}
+            error={error}
+            name="discountValue"
+          >
             <Input
               required
               min="0"
@@ -752,7 +755,7 @@ export function OffersPanel() {
               }
             />
           </Field>
-          <Field label="Minimum order amount">
+          <Field label="Minimum order amount" error={error} name="minOrderAmount">
             <Input
               required
               min="0"
@@ -764,7 +767,7 @@ export function OffersPanel() {
               }
             />
           </Field>
-          <Field label="Maximum discount amount">
+          <Field label="Maximum discount amount" error={error} name="maxDiscountAmount">
             <Input
               required
               min="0"
@@ -776,7 +779,7 @@ export function OffersPanel() {
               }
             />
           </Field>
-          <Field label="Expiry">
+          <Field label="Expiry" error={error} name="expiry">
             <Input
               required
               type="date"
@@ -785,11 +788,16 @@ export function OffersPanel() {
             />
           </Field>
         </div>
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError
+          error={error}
+          fields={[
+            "discountType",
+            "discountValue",
+            "minOrderAmount",
+            "maxDiscountAmount",
+            "expiry",
+          ]}
+        />
         <Button type="submit" disabled={add.isPending}>
           <Plus /> {add.isPending ? "Creating…" : "Create code"}
         </Button>
@@ -863,10 +871,10 @@ export function SettingsPanel() {
   const queryClient = useQueryClient();
   const settingsQuery = useSettings();
   const settings = settingsQuery.data;
-  // GET /settings answers 400/404 before the store has been set up; then the form creates it.
+  // GET /settings answers 503 ("shop not set up") before the store exists; then the form creates it.
   const missing =
     isApiError(settingsQuery.error) &&
-    (settingsQuery.error.status === 400 || settingsQuery.error.status === 404);
+    (settingsQuery.error.status === 503 || settingsQuery.error.status === 404);
 
   const save = useMutation({
     mutationFn: async (form: FormData) => {
@@ -898,7 +906,7 @@ export function SettingsPanel() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
       toast.success("Store settings saved.");
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toastError(error),
   });
 
   function saveSettings(event: React.FormEvent<HTMLFormElement>) {
@@ -935,7 +943,7 @@ export function SettingsPanel() {
         onSubmit={saveSettings}
       >
         <div className="admin-form__grid">
-          <Field label="Store name">
+          <Field label="Store name" error={save.error} name="storeName">
             <Input
               name="storeName"
               defaultValue={settings?.storeName}
@@ -944,7 +952,7 @@ export function SettingsPanel() {
               readOnly={locked}
             />
           </Field>
-          <Field label="Email">
+          <Field label="Email" error={save.error} name="email">
             <Input
               name="email"
               type="email"
@@ -954,7 +962,7 @@ export function SettingsPanel() {
               readOnly={locked}
             />
           </Field>
-          <Field label="Phone number">
+          <Field label="Phone number" error={save.error} name="phoneNo">
             <Input
               name="phoneNo"
               type="tel"
@@ -964,7 +972,7 @@ export function SettingsPanel() {
               readOnly={locked}
             />
           </Field>
-          <Field label="Country">
+          <Field label="Country" error={save.error} name="country">
             <Input
               name="country"
               defaultValue={settings?.country ?? ""}
@@ -972,7 +980,7 @@ export function SettingsPanel() {
               readOnly={locked}
             />
           </Field>
-          <Field label="City">
+          <Field label="City" error={save.error} name="city">
             <Input
               name="city"
               defaultValue={settings?.city ?? ""}
@@ -980,7 +988,7 @@ export function SettingsPanel() {
               readOnly={locked}
             />
           </Field>
-          <Field label="Shipping within city">
+          <Field label="Shipping within city" error={save.error} name="shippingWithinCity">
             <Input
               name="shippingWithinCity"
               type="number"
@@ -990,7 +998,7 @@ export function SettingsPanel() {
               required
             />
           </Field>
-          <Field label="Shipping within country">
+          <Field label="Shipping within country" error={save.error} name="shippingWithinCountry">
             <Input
               name="shippingWithinCountry"
               type="number"
@@ -1000,7 +1008,7 @@ export function SettingsPanel() {
               required
             />
           </Field>
-          <Field label="Shipping outside country">
+          <Field label="Shipping outside country" error={save.error} name="shippingOutsideCountry">
             <Input
               name="shippingOutsideCountry"
               type="number"

@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmAction, Field, LoadState } from "@/components/admin/shared";
-import { errorMessage } from "@/lib/api/client";
+import { FormError } from "@/components/ErrorText";
+import { toastError } from "@/lib/notify";
 import { imageApi, productApi, variantApi } from "@/lib/api/endpoints";
 import { invalidateCatalogue, primeProductCache, queryKeys, useProduct } from "@/lib/api/queries";
 import type { CategoryResponse, ProductResponse, VariantResponse } from "@/lib/api/types";
@@ -150,7 +151,7 @@ function DetailsStep({
   const [offerEnd, setOfferEnd] = useState(product?.offerEnd?.slice(0, 10) ?? isoDay(30));
   const [description, setDescription] = useState(product?.description ?? "");
   const [archive, setArchive] = useState(archived);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -197,12 +198,12 @@ function DetailsStep({
         toast.success(`${saved.name} saved.`);
       }
     },
-    onError: (saveError) => setError(errorMessage(saveError)),
+    onError: (saveError) => setError(saveError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     if (!name.trim() || !description.trim()) {
       setError("Enter a name and a description.");
       return;
@@ -231,10 +232,10 @@ function DetailsStep({
   return (
     <form onSubmit={submit}>
       <div className="admin-form__grid">
-        <Field label="Product name">
+        <Field label="Product name" error={error} name="name">
           <Input required value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="Collection">
+        <Field label="Collection" error={error} name="categoryID">
           <select
             required
             value={categoryID}
@@ -247,7 +248,7 @@ function DetailsStep({
             ))}
           </select>
         </Field>
-        <Field label="Regular price">
+        <Field label="Regular price" error={error} name="unitPrice">
           <Input
             required
             min="0.01"
@@ -257,7 +258,7 @@ function DetailsStep({
             onChange={(event) => setUnitPrice(event.target.value)}
           />
         </Field>
-        <Field label="Wholesale price">
+        <Field label="Wholesale price" error={error} name="wholeSalePrice">
           <Input
             required
             min="0.01"
@@ -267,7 +268,7 @@ function DetailsStep({
             onChange={(event) => setWholeSalePrice(event.target.value)}
           />
         </Field>
-        <Field label="Sale price (optional)">
+        <Field label="Sale price (optional)" error={error} name="salePrice">
           <Input
             min="0.01"
             step="0.01"
@@ -276,7 +277,7 @@ function DetailsStep({
             onChange={(event) => setSalePrice(event.target.value)}
           />
         </Field>
-        <Field label="Description">
+        <Field label="Description" error={error} name="description">
           <Input
             required
             value={description}
@@ -285,7 +286,7 @@ function DetailsStep({
         </Field>
         {salePrice.trim() && (
           <>
-            <Field label="Offer starts">
+            <Field label="Offer starts" error={error} name="offerStart">
               <Input
                 required
                 type="date"
@@ -293,7 +294,7 @@ function DetailsStep({
                 onChange={(event) => setOfferStart(event.target.value)}
               />
             </Field>
-            <Field label="Offer ends">
+            <Field label="Offer ends" error={error} name="offerEnd">
               <Input
                 required
                 type="date"
@@ -314,11 +315,19 @@ function DetailsStep({
           <span>Archive this product</span>
         </label>
       )}
-      {error && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FormError
+        error={error}
+        fields={[
+          "name",
+          "categoryID",
+          "unitPrice",
+          "wholeSalePrice",
+          "salePrice",
+          "description",
+          "offerStart",
+          "offerEnd",
+        ]}
+      />
       <Button type="submit" disabled={save.isPending}>
         {save.isPending ? "Saving…" : product ? "Save product" : "Create and add variants"}{" "}
         {product ? <Check /> : <ChevronRight />}
@@ -332,7 +341,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
   const [size, setSize] = useState("");
   const [color, setColor] = useState("");
   const [stock, setStock] = useState(0);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const variants = product.variants ?? [];
 
   const refresh = () => invalidateCatalogue(queryClient, product.id);
@@ -349,12 +358,12 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
       setStock(0);
       toast.success(`Variant ${size.trim()} · ${color.trim()} added.`);
     },
-    onError: (addError) => setError(errorMessage(addError)),
+    onError: (addError) => setError(addError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     if (!size.trim() || !color.trim()) {
       setError("Enter a size and a colour.");
       return;
@@ -388,7 +397,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
       <form onSubmit={submit}>
         <p className="eyebrow mt-6">ADD VARIANT</p>
         <div className="admin-form__grid">
-          <Field label="Size">
+          <Field label="Size" error={error} name="size">
             <Input
               required
               maxLength={3}
@@ -397,7 +406,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
               onChange={(event) => setSize(event.target.value)}
             />
           </Field>
-          <Field label="Color">
+          <Field label="Color" error={error} name="color">
             <Input
               required
               maxLength={30}
@@ -406,7 +415,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
               onChange={(event) => setColor(event.target.value)}
             />
           </Field>
-          <Field label="Stock quantity">
+          <Field label="Stock quantity" error={error} name="stock">
             <Input
               required
               type="number"
@@ -420,11 +429,7 @@ function VariantsStep({ product, onNext }: { product: ProductResponse; onNext: (
             />
           </Field>
         </div>
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError error={error} fields={["size", "color", "stock", "productID"]} />
         <div className="flex flex-wrap gap-3">
           <Button type="submit" disabled={addVariant.isPending}>
             <Plus /> {addVariant.isPending ? "Adding…" : "Add variant"}
@@ -454,7 +459,7 @@ function VariantRow({ variant, onChanged }: { variant: VariantResponse; onChange
       onChanged();
       toast.success("Variant updated.");
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toastError(error),
   });
 
   const addStock = useMutation({
@@ -464,7 +469,7 @@ function VariantRow({ variant, onChanged }: { variant: VariantResponse; onChange
       onChanged();
       toast.success("Stock updated.");
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toastError(error),
   });
 
   return (
@@ -569,7 +574,7 @@ function ImagesStep({
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [isPrimary, setIsPrimary] = useState(!(product.images?.length ?? 0));
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [inputKey, setInputKey] = useState(0);
   const images = product.images ?? [];
 
@@ -582,12 +587,12 @@ function ImagesStep({
       setInputKey((key) => key + 1);
       toast.success("Image added.");
     },
-    onError: (uploadError) => setError(errorMessage(uploadError)),
+    onError: (uploadError) => setError(uploadError),
   });
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       setError("Choose an image file.");
@@ -647,7 +652,7 @@ function ImagesStep({
       <form onSubmit={submit}>
         <p className="eyebrow mt-6">ADD PRODUCT IMAGE</p>
         <div className="admin-form__grid">
-          <Field label="Image file">
+          <Field label="Image file" error={error} name="image">
             <Input
               key={inputKey}
               required
@@ -665,11 +670,7 @@ function ImagesStep({
           />
           <span>Use as primary product image</span>
         </label>
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError error={error} fields={["image", "productID", "isPrimary"]} />
         <div className="flex flex-wrap gap-3">
           <Button type="submit" disabled={!file || upload.isPending}>
             <Plus /> {upload.isPending ? "Uploading…" : "Add image"}

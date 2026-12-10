@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight, MoveRight } from "lucide-react";
 import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
 import { Button } from "@/components/ui/button";
-import { errorMessage } from "@/lib/api/client";
+import { FormError } from "@/components/ErrorText";
 import { useAllProducts, useCategories } from "@/lib/api/queries";
 import { categoryImage, categoryName } from "@/lib/catalog";
 
@@ -68,9 +68,10 @@ function HomePage() {
             <p className="py-10 text-muted-foreground">Opening the collections…</p>
           ) : categoriesQuery.error ? (
             <div className="py-10">
-              <p className="text-destructive" role="alert">
-                {errorMessage(categoriesQuery.error, "The collections couldn't be loaded.")}
-              </p>
+              <FormError
+                error={categoriesQuery.error}
+                fallback="The collections couldn't be loaded."
+              />
               <Button
                 variant="outline"
                 className="mt-4"

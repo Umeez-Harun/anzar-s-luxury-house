@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
-import { isValidEmail, passwordProblem } from "@/lib/accounts";
-import { errorMessage } from "@/lib/api/client";
+import { FieldError, FormError } from "@/components/ErrorText";
+import { isValidEmail, PASSWORD_RULES, passwordProblem } from "@/lib/accounts";
 import { authApi } from "@/lib/api/endpoints";
 import { displayName, resetSessionData, useMe, useMyOrders } from "@/lib/api/queries";
 import { formatMoney as money, orderDate, shortId } from "@/lib/catalog";
@@ -44,13 +44,15 @@ function AccountPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
+    setNotice("");
     if (!isValidEmail(email)) {
       setError("Enter a valid email address.");
       return;
@@ -90,9 +92,8 @@ function AccountPage() {
         if (mode === "register") {
           // The account exists; signing in may need a confirmed email first.
           setMode("signin");
-          setError(
-            `Your account was created. ${errorMessage(signInError, "Please sign in to continue.")}`,
-          );
+          setNotice("Your account was created.");
+          setError(signInError);
           return;
         }
         throw signInError;
@@ -102,7 +103,7 @@ function AccountPage() {
       setPassword("");
       setConfirmPassword("");
     } catch (submitError) {
-      setError(errorMessage(submitError));
+      setError(submitError);
     } finally {
       setBusy(false);
     }
@@ -131,9 +132,7 @@ function AccountPage() {
         </Link>
         {meQuery.isLoading ? null : meQuery.error ? (
           <section className="account-auth">
-            <p className="text-sm text-destructive" role="alert">
-              {errorMessage(meQuery.error, "We couldn't check your account.")}
-            </p>
+            <FormError error={meQuery.error} fallback="We couldn't check your account." />
             <Button variant="outline" className="mt-4" onClick={() => void meQuery.refetch()}>
               Try again
             </Button>
@@ -156,12 +155,12 @@ function AccountPage() {
             {ordersQuery.isLoading ? (
               <p className="account-empty">Gathering your orders…</p>
             ) : ordersQuery.error ? (
-              <p className="account-empty" role="alert">
-                {errorMessage(ordersQuery.error, "Your orders couldn't be loaded.")}{" "}
-                <button className="underline" onClick={() => void ordersQuery.refetch()}>
+              <div className="account-empty">
+                <FormError error={ordersQuery.error} fallback="Your orders couldn't be loaded." />
+                <button className="mt-2 underline" onClick={() => void ordersQuery.refetch()}>
                   Try again
                 </button>
-              </p>
+              </div>
             ) : orders.length === 0 ? (
               <p className="account-empty">
                 You haven't placed an order yet. <Link to="/">Discover the collections</Link>.
@@ -216,7 +215,8 @@ function AccountPage() {
                 className={mode === "signin" ? "is-active" : ""}
                 onClick={() => {
                   setMode("signin");
-                  setError("");
+                  setError(null);
+                  setNotice("");
                 }}
               >
                 Sign in
@@ -227,7 +227,8 @@ function AccountPage() {
                 className={mode === "register" ? "is-active" : ""}
                 onClick={() => {
                   setMode("register");
-                  setError("");
+                  setError(null);
+                  setNotice("");
                 }}
               >
                 Create account
@@ -245,6 +246,7 @@ function AccountPage() {
                       value={firstName}
                       onChange={(event) => setFirstName(event.target.value)}
                     />
+                    <FieldError error={error} name="firstName" />
                   </div>
                   <div>
                     <Label htmlFor="acc-last-name">Last name</Label>
@@ -255,6 +257,7 @@ function AccountPage() {
                       value={lastName}
                       onChange={(event) => setLastName(event.target.value)}
                     />
+                    <FieldError error={error} name="lastName" />
                   </div>
                 </div>
               )}
@@ -268,6 +271,7 @@ function AccountPage() {
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                 />
+                <FieldError error={error} name="email" />
               </div>
               <div>
                 <Label htmlFor="acc-password">Password</Label>
@@ -279,10 +283,9 @@ function AccountPage() {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                 />
+                <FieldError error={error} name="password" />
                 {mode === "register" && (
-                  <small className="text-xs text-muted-foreground">
-                    At least 8 characters, with a letter and a number.
-                  </small>
+                  <small className="text-xs text-muted-foreground">{PASSWORD_RULES}</small>
                 )}
               </div>
               {mode === "register" && (
@@ -296,13 +299,14 @@ function AccountPage() {
                     value={confirmPassword}
                     onChange={(event) => setConfirmPassword(event.target.value)}
                   />
+                  <FieldError error={error} name="confirmPassword" />
                 </div>
               )}
-              {error && (
-                <p className="text-sm text-destructive" role="alert">
-                  {error}
-                </p>
-              )}
+              {notice && <p className="text-sm text-foreground">{notice}</p>}
+              <FormError
+                error={error}
+                fields={["firstName", "lastName", "email", "password", "confirmPassword"]}
+              />
               <Button type="submit" className="w-full" disabled={busy}>
                 {mode === "signin" ? "Sign in" : "Create account"}
               </Button>

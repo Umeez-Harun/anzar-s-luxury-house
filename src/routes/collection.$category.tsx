@@ -13,7 +13,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { StoreFooter, StoreHeader } from "@/components/StoreHeader";
-import { errorMessage } from "@/lib/api/client";
+import { FormError } from "@/components/ErrorText";
+import { toastError } from "@/lib/notify";
 import { queryKeys, useAddToCart, useCategories, useCategoryProducts } from "@/lib/api/queries";
 import type { CartResponse, ProductResponse, VariantResponse } from "@/lib/api/types";
 import {
@@ -97,7 +98,7 @@ function CollectionPage() {
               new CustomEvent("anzars:open-bag", { detail: { checkout: true } }),
             );
         },
-        onError: (error) => toast.error(errorMessage(error)),
+        onError: (error) => toastError(error),
       },
     );
   }
@@ -131,7 +132,7 @@ function CollectionPage() {
         ) : error ? (
           <div className="empty-collection">
             <PackageCheck />
-            <p role="alert">{errorMessage(error, "This collection couldn't be loaded.")}</p>
+            <FormError error={error} fallback="This collection couldn't be loaded." />
             <Button
               variant="outline"
               onClick={() => {

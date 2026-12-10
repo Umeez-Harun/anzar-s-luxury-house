@@ -49,6 +49,11 @@ export function buildUserAddRequest(input: Omit<UserAddRequest, "role">): UserAd
   };
 }
 
+/** POST /Auth/admin-create takes the sign-up body; the backend forces the Admin role. */
+export function buildAdminAddRequest(input: Omit<UserAddRequest, "role">): UserAddRequest {
+  return { ...buildUserAddRequest(input), role: "Admin" };
+}
+
 export function buildProductAddRequest(input: ProductAddRequest): ProductAddRequest {
   return {
     name: input.name.trim(),

@@ -3,8 +3,13 @@ import {
   apiRequest,
   ApiError,
   buildUrl,
+  errorDetails,
   fetchAllPages,
+  fieldErrorsFor,
+  parseRetryAfter,
+  setConflictListener,
   setUnauthorizedListener,
+  unmatchedFieldErrors,
 } from "@/lib/api/client";
 import { API_BASE_URL } from "@/lib/config";
 
@@ -55,7 +60,7 @@ describe("API client", () => {
     expect(init.body).toBe(form);
   });
 
-  it("turns ProblemDetails into an ApiError with the detail as message", async () => {
+  it("turns an ApiErrorResponse into an ApiError with the detail as message", async () => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -74,22 +79,120 @@ describe("API client", () => {
     });
   });
 
-  it("joins identity errors", async () => {
+  it("reads hint, field errors and traceId from the problem shape", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        jsonResponse(400, [
-          { code: "DuplicateEmail", description: "Email is taken." },
-          { code: "PasswordTooShort", description: "Password is too short." },
-        ]),
+        jsonResponse(
+          400,
+          {
+            status: 400,
+            title: "Validation failed",
+            detail: "Account not created",
+            hint: "The email may already be used, or the password is too weak.",
+            errors: {
+              Email: ["The email field is required."],
+              "Address.PhoneNo": ["Invalid phone."],
+            },
+            traceId: "00-abc-00",
+          },
+          "application/problem+json",
+        ),
       ),
     );
-    const error = (await apiRequest("/Auth/sign-up", { method: "POST", body: {} }).catch(
+    const error = (await apiRequest("/Auth/admin-create", { method: "POST", body: {} }).catch(
       (e) => e,
     )) as ApiError;
     expect(error).toBeInstanceOf(ApiError);
-    expect(error.errors).toEqual(["Email is taken.", "Password is too short."]);
+    expect(error.message).toBe("Account not created");
+    expect(error.hint).toBe("The email may already be used, or the password is too weak.");
+    expect(fieldErrorsFor(error, "email")).toEqual(["The email field is required."]);
+    expect(fieldErrorsFor(error, "phoneNo")).toEqual(["Invalid phone."]);
+    expect(unmatchedFieldErrors(error, ["email"])).toEqual(["Invalid phone."]);
+    expect(errorDetails(error).reference).toBeUndefined();
   });
+
+  it("uses a generic message and shows the traceId for a 500", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse(500, {
+          status: 500,
+          title: "Error",
+          detail: "NullReferenceException",
+          traceId: "00-xyz-00",
+        }),
+      ),
+    );
+    const error = await apiRequest("/orders", { method: "POST", body: {} }).catch((e) => e);
+    const details = errorDetails(error);
+    expect(details.message).toMatch(/contact support/);
+    expect(details.reference).toBe("Reference: 00-xyz-00");
+  });
+
+  it("uses Retry-After in the 429 message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ status: 429, title: "Too many requests" }), {
+          status: 429,
+          headers: { "content-type": "application/problem+json", "Retry-After": "42" },
+        }),
+      ),
+    );
+    await expect(apiRequest("/Auth/sign-in", { method: "POST", body: {} })).rejects.toMatchObject({
+      status: 429,
+      retryAfterSeconds: 42,
+      message: "Too many attempts. Please wait 42 seconds and try again.",
+    });
+  });
+
+  it("parses Retry-After as seconds or an HTTP date", () => {
+    expect(parseRetryAfter("7")).toBe(7);
+    expect(parseRetryAfter(new Date(10_000 + 5_000).toUTCString(), 10_000)).toBe(5);
+    expect(parseRetryAfter(null)).toBeUndefined();
+  });
+
+  it("reports a 409 so the data on screen can be reloaded", async () => {
+    const listener = vi.fn();
+    setConflictListener(listener);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(409, { status: 409, title: "Conflict", detail: "Only 2 left in stock." }),
+        ),
+    );
+    await expect(apiRequest("/cart/v1", { method: "POST" })).rejects.toMatchObject({
+      status: 409,
+      message: "Only 2 left in stock.",
+    });
+    expect(listener).toHaveBeenCalledWith("/cart/v1");
+    setConflictListener(null);
+  });
+
+  it.each(["/Auth/sign-in", "/Auth/sign-up", "/Auth/admin-create"])(
+    "shows a 401 from %s on the form: no refresh, no sign-out redirect",
+    async (path) => {
+      const listener = vi.fn();
+      setUnauthorizedListener(listener);
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse(401, {
+          status: 401,
+          title: "Unauthorized",
+          detail: "Wrong email or password.",
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(apiRequest(path, { method: "POST", body: {} })).rejects.toMatchObject({
+        status: 401,
+        message: "Wrong email or password.",
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(listener).not.toHaveBeenCalled();
+    },
+  );
 
   it("refreshes the session once on 401 and retries the call", async () => {
     const fetchMock = vi
@@ -117,15 +220,6 @@ describe("API client", () => {
     );
     await expect(apiRequest("/orders")).rejects.toMatchObject({ status: 401 });
     expect(listener).toHaveBeenCalledWith("/orders");
-  });
-
-  it("does not try to refresh a failed sign-in", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(401, undefined));
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(apiRequest("/Auth/sign-in", { method: "POST", body: {} })).rejects.toMatchObject({
-      status: 401,
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("builds query strings without empty values", () => {

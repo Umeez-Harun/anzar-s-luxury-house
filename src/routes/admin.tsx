@@ -10,6 +10,7 @@ import {
   Package,
   RotateCcw,
   Settings,
+  ShieldCheck,
   Users,
   WalletCards,
 } from "lucide-react";
@@ -26,9 +27,10 @@ import {
   SettingsPanel,
   type AdminTab,
 } from "@/components/admin/panels";
+import { AdminsPanel } from "@/components/admin/AdminsPanel";
 import { RefundsPanel } from "@/components/admin/RefundsPanel";
 import { isValidEmail } from "@/lib/accounts";
-import { errorMessage } from "@/lib/api/client";
+import { FieldError, FormError } from "@/components/ErrorText";
 import { authApi } from "@/lib/api/endpoints";
 import {
   displayName,
@@ -66,6 +68,7 @@ const navItems: { value: AdminTab; label: string; icon: typeof LayoutDashboard }
   { value: "refunds", label: "Refunds", icon: RotateCcw },
   { value: "categories", label: "Collections", icon: FolderOpen },
   { value: "customers", label: "Customers", icon: Users },
+  { value: "admins", label: "Admins", icon: ShieldCheck },
   { value: "offers", label: "Offers & codes", icon: WalletCards },
   { value: "settings", label: "Store settings", icon: Settings },
 ];
@@ -77,12 +80,12 @@ function AdminGate() {
   const me = meQuery.data;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     if (!isValidEmail(email)) {
       setError("Enter a valid email address.");
       return;
@@ -96,7 +99,7 @@ function AdminGate() {
       }
       setPassword("");
     } catch (signInError) {
-      setError(errorMessage(signInError));
+      setError(signInError);
     } finally {
       setBusy(false);
     }
@@ -135,9 +138,7 @@ function AdminGate() {
           <>
             <p>Sign in with the owner account to manage the store.</p>
             {meQuery.error && (
-              <p className="text-sm text-destructive" role="alert">
-                {errorMessage(meQuery.error, "We couldn't check your session.")}
-              </p>
+              <FormError error={meQuery.error} fallback="We couldn't check your session." />
             )}
             <div className="admin-field">
               <Label htmlFor="owner-email">Email</Label>
@@ -149,6 +150,7 @@ function AdminGate() {
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
+              <FieldError error={error} name="email" />
             </div>
             <div className="admin-field">
               <Label htmlFor="owner-pass">Password</Label>
@@ -160,12 +162,9 @@ function AdminGate() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
+              <FieldError error={error} name="password" />
             </div>
-            {error && (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            )}
+            <FormError error={error} fields={["email", "password"]} />
             <Button type="submit" className="w-full" disabled={busy}>
               {busy ? "Signing in…" : "Enter the atelier"}
             </Button>
@@ -242,6 +241,7 @@ function AdminPage({ onLock, adminName }: { onLock: () => void; adminName: strin
         {tab === "refunds" && <RefundsPanel />}
         {tab === "categories" && <CollectionsPanel />}
         {tab === "customers" && <CustomersPanel />}
+        {tab === "admins" && <AdminsPanel />}
         {tab === "offers" && <OffersPanel />}
         {tab === "settings" && <SettingsPanel />}
       </main>

@@ -41,6 +41,9 @@ export const authApi = {
     apiRequest<AuthResponse>("/Auth/sign-in", { method: "POST", body }),
   signUp: (body: UserAddRequest) => apiRequest<void>("/Auth/sign-up", { method: "POST", body }),
   signOut: () => apiRequest<void>("/Auth/sign-out", { method: "POST" }),
+  /** Admin only. The backend forces the Admin role; the signed-in admin stays signed in. */
+  adminCreate: (body: UserAddRequest) =>
+    apiRequest<MeResponse>("/Auth/admin-create", { method: "POST", body }),
   me: () => apiRequest<MeResponse>("/Auth/me"),
 };
 

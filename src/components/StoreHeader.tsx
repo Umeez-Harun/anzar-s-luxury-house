@@ -27,7 +27,9 @@ import {
 } from "@/components/ui/sheet";
 import jewelleryImage from "@/assets/category-jewellery.jpg";
 import { isValidEmail } from "@/lib/accounts";
-import { errorMessage } from "@/lib/api/client";
+import { FieldError, FormError } from "@/components/ErrorText";
+import { errorDetails } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { cartApi, couponApi, orderApi } from "@/lib/api/endpoints";
 import {
   displayName,
@@ -105,7 +107,7 @@ export function StoreHeader() {
   const [destination, setDestination] = useState<DeliveryDestination>("Mombasa");
   const [savedAddressID, setSavedAddressID] = useState<string | null>(null);
   const [addressTouched, setAddressTouched] = useState(false);
-  const [checkoutError, setCheckoutError] = useState("");
+  const [checkoutError, setCheckoutError] = useState<unknown>(null);
   const [confirmedEmail, setConfirmedEmail] = useState("");
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const activeCategory = pathname.startsWith("/collection/")
@@ -178,14 +180,14 @@ export function StoreHeader() {
     mutationFn: async ({ line, quantity }: { line: CartLine; quantity: number }) =>
       quantity <= 0 ? cartApi.removeItem(line.itemID) : cartApi.setQuantity(line.itemID, quantity),
     onSuccess: (cart) => queryClient.setQueryData(queryKeys.cart, cart),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toastError(error),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cart }),
   });
 
   const undoRemove = useMutation({
     mutationFn: (line: CartLine) => cartApi.add(line.variantID, line.quantity),
     onSuccess: (cart) => queryClient.setQueryData(queryKeys.cart, cart),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => toastError(error),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cart }),
   });
 
@@ -223,7 +225,11 @@ export function StoreHeader() {
       );
     } catch (error) {
       setPromo(undefined);
-      setPromoMessage(errorMessage(error, "We couldn't check that code. Please try again."));
+      const { message, hint } = errorDetails(
+        error,
+        "We couldn't check that code. Please try again.",
+      );
+      setPromoMessage([message, hint].filter(Boolean).join(" "));
     } finally {
       setPromoChecking(false);
     }
@@ -246,13 +252,13 @@ export function StoreHeader() {
       setConfirmedEmail(email.trim().toLowerCase());
       setOrderComplete(shortId(order.id));
     },
-    onError: (error) => setCheckoutError(errorMessage(error)),
+    onError: (error) => setCheckoutError(error),
   });
 
   function placeOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!lines.length || placeOrderMutation.isPending) return;
-    setCheckoutError("");
+    setCheckoutError(null);
     if (!signedIn && !isValidEmail(email)) {
       setCheckoutError("Please enter a valid email address for your order confirmation.");
       return;
@@ -374,9 +380,7 @@ export function StoreHeader() {
                           </p>
                         ) : bagError ? (
                           <div className="py-16 text-center">
-                            <p className="text-sm text-destructive" role="alert">
-                              {errorMessage(bagError, "We couldn't load your bag.")}
-                            </p>
+                            <FormError error={bagError} fallback="We couldn't load your bag." />
                             <Button
                               variant="outline"
                               className="mt-4"
@@ -525,6 +529,7 @@ export function StoreHeader() {
                           onChange={(event) => setEmail(event.target.value)}
                           placeholder="you@example.com"
                         />
+                        <FieldError error={checkoutError} name="guestEmail" />
                       </section>
                       <section className="space-y-3">
                         <p className="eyebrow mb-3">02 — FULFILLMENT</p>
@@ -704,6 +709,7 @@ export function StoreHeader() {
                                 value={name}
                                 onChange={(event) => editAddress(setName)(event.target.value)}
                               />
+                              <FieldError error={checkoutError} name="fullName" />
                             </div>
                             <div>
                               <Label htmlFor="checkout-phone">Phone number</Label>
@@ -716,6 +722,7 @@ export function StoreHeader() {
                                 value={phone}
                                 onChange={(event) => editAddress(setPhone)(event.target.value)}
                               />
+                              <FieldError error={checkoutError} name="phoneNo" />
                             </div>
                             <div>
                               <Label htmlFor="checkout-address">Street address</Label>
@@ -727,6 +734,7 @@ export function StoreHeader() {
                                 value={address}
                                 onChange={(event) => editAddress(setAddress)(event.target.value)}
                               />
+                              <FieldError error={checkoutError} name="street" />
                             </div>
                             {destination !== "Mombasa" && (
                               <div>
@@ -739,6 +747,7 @@ export function StoreHeader() {
                                   value={city}
                                   onChange={(event) => editAddress(setCity)(event.target.value)}
                                 />
+                                <FieldError error={checkoutError} name="city" />
                               </div>
                             )}
                             <div>
@@ -753,6 +762,7 @@ export function StoreHeader() {
                                 value={postal}
                                 onChange={(event) => editAddress(setPostal)(event.target.value)}
                               />
+                              <FieldError error={checkoutError} name="postalCode" />
                             </div>
                           </>
                         )}
@@ -766,11 +776,17 @@ export function StoreHeader() {
                           </p>
                         </div>
                       </section>
-                      {checkoutError && (
-                        <p className="text-sm text-destructive" role="alert">
-                          {checkoutError}
-                        </p>
-                      )}
+                      <FormError
+                        error={checkoutError}
+                        fields={[
+                          "guestEmail",
+                          "fullName",
+                          "phoneNo",
+                          "street",
+                          "city",
+                          "postalCode",
+                        ]}
+                      />
                       <PriceSummary
                         subtotal={subtotal}
                         promo={promoSavings}

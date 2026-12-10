@@ -169,7 +169,7 @@ export function invalidateCatalogue(queryClient: QueryClient, productID?: string
 
 // ---------- Cart ----------
 
-/** The guest cart lives behind the API's guestID cookie; no cart yet (404/400) is an empty bag. */
+/** The guest cart lives behind the API's guestID cookie; no cart yet (404) is an empty bag. */
 export function useCart() {
   return useQuery({
     queryKey: queryKeys.cart,
@@ -177,7 +177,7 @@ export function useCart() {
       try {
         return await cartApi.get();
       } catch (error) {
-        if (isApiError(error) && (error.status === 404 || error.status === 400)) return null;
+        if (isApiError(error) && error.status === 404) return null;
         throw error;
       }
     },
