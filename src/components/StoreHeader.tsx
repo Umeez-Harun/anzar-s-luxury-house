@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { ArrowRight, ShoppingBag, Check, Minus, Plus, Trash2, Undo2, UserRound, X } from "lucide-react";
+import { ArrowRight, ShoppingBag, Check, MapPin, Minus, Plus, Trash2, Undo2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { effectivePrice, lineSubtotal, promoDiscountTotal, validPromo, volumeDiscountTotal, type Order, type Promo } from "@/lib/store";
 import { useStore } from "@/components/StoreProvider";
 import { currentAccount, isValidEmail, type Account } from "@/lib/accounts";
-import { buildAddressAddRequest, buildOrderAddRequest, deliveryShippingAmount, type DeliveryDestination, type DeliveryMethod } from "@/lib/contracts";
+import { buildAddressAddRequest, buildOrderAddRequest, DELIVERY_COUNTRIES, deliveryShippingAmount, type DeliveryDestination, type DeliveryMethod } from "@/lib/contracts";
 
 const money = (amount: number, currency = "USD") => new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
 
@@ -184,12 +184,35 @@ export function StoreHeader() {
                   {cart.length > 0 && <><div className="mt-7 border-t border-border pt-5"><Label htmlFor="promo-code">A private offer</Label><div className="mt-2 flex gap-2"><Input id="promo-code" placeholder="Enter code" value={promoCode} onChange={(event) => setPromoCode(event.target.value)} /><Button variant="outline" onClick={applyPromo}>Apply</Button></div>{promoMessage && <p className={`mt-2 text-sm ${promo ? "text-foreground" : "text-destructive"}`}>{promoMessage}</p>}</div><PriceSummary subtotal={subtotal} volume={volumeSavings} promo={promoSavings} shipping={shipping} tax={tax} total={total} currency={data.settings.currency} /><Button className="mt-5 w-full" onClick={() => setCheckout(true)}>Continue to checkout <ArrowRight /></Button></>}
                 </> : <form className="mt-7 space-y-5" onSubmit={placeOrder}>
                   <section><p className="eyebrow mb-3">01 — CONTACT</p><Label htmlFor="checkout-email">Email address</Label><Input id="checkout-email" type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></section>
-                  <section className="space-y-3"><p className="eyebrow mb-3">02 — FULFILLMENT</p><div><Label htmlFor="checkout-delivery-method">Delivery method</Label><select id="checkout-delivery-method" className="checkout-select" value={deliveryMethod} onChange={(event) => setDeliveryMethod(event.target.value as DeliveryMethod)}><option value="In Store Pick-up">In Store Pick-up</option><option value="delivery">Delivery</option></select></div>
-                    {deliveryMethod === "delivery" && <><div><Label htmlFor="checkout-destination">Delivery destination</Label><select id="checkout-destination" className="checkout-select" value={destination} onChange={(event) => setDestination(event.target.value as DeliveryDestination)}><option value="Mombasa">Mombasa</option><option value="Other in Kenya">Other in Kenya</option><option value="Outside Kenya">Outside Kenya</option></select></div>
-                      {destination === "Outside Kenya" && <div><Label htmlFor="checkout-country">Country</Label><select id="checkout-country" className="checkout-select" value={country} onChange={(event) => setCountry(event.target.value)}><option value="Uganda">Uganda</option><option value="Tanzania">Tanzania</option><option value="Ethiopia">Ethiopia</option><option value="Somalia">Somalia</option></select></div>}
+                  <section className="space-y-3"><p className="eyebrow mb-3">02 — FULFILLMENT</p>
+                    <div className="fulfillment-options" role="group" aria-label="Delivery method">
+                      <Button type="button" variant="outline" className={`fulfillment-choice ${deliveryMethod === "In Store Pick-up" ? "is-selected" : ""}`} aria-pressed={deliveryMethod === "In Store Pick-up"} onClick={() => setDeliveryMethod("In Store Pick-up")}>
+                        <span className="fulfillment-choice__top"><MapPin aria-hidden="true" />{deliveryMethod === "In Store Pick-up" && <Check aria-hidden="true" />}</span>
+                        <span className="fulfillment-choice__title">In Store Pick-up</span>
+                        <span className="fulfillment-choice__detail">Collect in {data.settings.city}</span>
+                        <span className="fulfillment-choice__meta">No delivery fee</span>
+                      </Button>
+                      <Button type="button" variant="outline" className={`fulfillment-choice ${deliveryMethod === "delivery" ? "is-selected" : ""}`} aria-pressed={deliveryMethod === "delivery"} onClick={() => setDeliveryMethod("delivery")}>
+                        <span className="fulfillment-choice__top"><MapPin aria-hidden="true" />{deliveryMethod === "delivery" && <Check aria-hidden="true" />}</span>
+                        <span className="fulfillment-choice__title">Delivery</span>
+                        <span className="fulfillment-choice__detail">Choose where to send your order</span>
+                        <span className="fulfillment-choice__meta">Address collected below</span>
+                      </Button>
+                    </div>
+                    {deliveryMethod === "In Store Pick-up" ? <div className="pickup-location" aria-label="Pickup location">
+                      <span className="pickup-location__icon"><MapPin aria-hidden="true" /></span>
+                      <div><p className="eyebrow">PICKUP LOCATION</p><p className="pickup-location__place">{data.settings.city}, {data.settings.country}</p>{data.settings.phoneNo && <a className="pickup-location__phone" href={`tel:${data.settings.phoneNo}`}>{data.settings.phoneNo}</a>}</div>
+                    </div> : <>
+                      <div><Label>Delivery destination</Label><div className="destination-options" role="group" aria-label="Delivery destination">
+                        <Button type="button" variant="outline" className={`destination-choice ${destination === "Mombasa" ? "is-selected" : ""}`} aria-pressed={destination === "Mombasa"} onClick={() => setDestination("Mombasa")}><span className="destination-choice__title">Mombasa</span><span className="destination-choice__detail">Within the city</span></Button>
+                        <Button type="button" variant="outline" className={`destination-choice ${destination === "Other in Kenya" ? "is-selected" : ""}`} aria-pressed={destination === "Other in Kenya"} onClick={() => setDestination("Other in Kenya")}><span className="destination-choice__title">Other in Kenya</span><span className="destination-choice__detail">Domestic delivery</span></Button>
+                        <Button type="button" variant="outline" className={`destination-choice ${destination === "Outside Kenya" ? "is-selected" : ""}`} aria-pressed={destination === "Outside Kenya"} onClick={() => setDestination("Outside Kenya")}><span className="destination-choice__title">Outside Kenya</span><span className="destination-choice__detail">Regional delivery</span></Button>
+                      </div></div>
+                      {destination === "Outside Kenya" && <div><Label>Country</Label><div className="country-options" role="group" aria-label="Delivery country">{DELIVERY_COUNTRIES.map((deliveryCountry) => <Button key={deliveryCountry} type="button" variant="outline" className={`country-choice ${country === deliveryCountry ? "is-selected" : ""}`} aria-pressed={country === deliveryCountry} onClick={() => setCountry(deliveryCountry)}>{deliveryCountry}</Button>)}</div></div>}
                       <div><Label htmlFor="checkout-name">Recipient full name</Label><Input id="checkout-name" required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></div><div><Label htmlFor="checkout-phone">Phone number</Label><Input id="checkout-phone" type="tel" required autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} /></div><div><Label htmlFor="checkout-address">Street address</Label><Input id="checkout-address" required autoComplete="street-address" value={address} onChange={(event) => setAddress(event.target.value)} /></div>
                       {destination !== "Mombasa" && <div><Label htmlFor="checkout-city">City</Label><Input id="checkout-city" required autoComplete="address-level2" value={city} onChange={(event) => setCity(event.target.value)} /></div>}
-                      <div><Label htmlFor="checkout-postal">Postal code <span className="text-muted-foreground">(optional)</span></Label><Input id="checkout-postal" autoComplete="postal-code" value={postal} onChange={(event) => setPostal(event.target.value)} /></div></>}
+                      <div><Label htmlFor="checkout-postal">Postal code <span className="text-muted-foreground">(optional)</span></Label><Input id="checkout-postal" autoComplete="postal-code" value={postal} onChange={(event) => setPostal(event.target.value)} /></div>
+                    </>}
                   </section>
                   <section><p className="eyebrow mb-3">03 — PAYMENT</p><div className="rounded border border-border bg-muted/40 p-4"><p className="font-medium">Paystack</p><p className="mt-1 text-sm text-muted-foreground">Payment is completed on Paystack. Card details are not collected here.</p></div></section>
                   {checkoutError && <p className="text-sm text-destructive" role="alert">{checkoutError}</p>}
