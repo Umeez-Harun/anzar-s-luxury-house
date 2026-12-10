@@ -28,3 +28,35 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+## Backend API
+
+The store reads and writes all of its data through the ECom API. The endpoints the app uses, and
+how it calls them, are listed in [`docs/api/ENDPOINTS.md`](docs/api/ENDPOINTS.md).
+
+### Changing the API address for deployment
+
+The API's base URL is read in one place, `src/lib/config.ts`, from the `VITE_API_BASE_URL`
+environment variable (it must end in `/api`). Without it, the development tunnel is used.
+
+1. Copy `.env.example` to `.env.local` (or set the variable in your host's build settings).
+2. Set `VITE_API_BASE_URL=https://your-api.example.com/api`.
+3. Rebuild (`bun run build`): Vite inlines the value at build time.
+
+The API must allow the site's exact origin with credentials (CORS `AllowCredentials`, the backend's
+`Cors:Origins` setting) and send its cookies as `SameSite=None; Secure`. Browsers that block
+third-party cookies (Safari) may still drop them unless the API is served from the same site as the
+store, for example `api.yourdomain.com` next to `yourdomain.com`.
+
+### Local development
+
+The backend currently allows `http://localhost:8080` only, so run the dev server on that origin:
+
+```sh
+bun install
+bun run dev        # http://localhost:8080
+bun run build      # production build
+bun run lint
+bunx tsc --noEmit  # type check
+bunx vitest run    # tests
+```

@@ -1,141 +1,127 @@
 # ECom API — endpoint reference
 
-Source: `docs/api/swagger.json` (OpenAPI 3.0.4, "ECom" v1.0), downloaded 2026-12-10 from the backend's `/swagger/v1/swagger.json`.
-All paths are relative to the server root. The app's `API_BASE_URL` already ends in `/api`, so the client uses the part after `/api`.
-Every request sends `ngrok-skip-browser-warning: true`.
+Source: `docs/api/swagger.json` (OpenAPI 3.0.4, "ECom" v1.0), downloaded from the backend's
+`/swagger/v1/swagger.json` after the backend fixes of 2026-12-10. TypeScript types for every request
+and response are in `src/lib/api/types.ts`; one function per route is in `src/lib/api/endpoints.ts`.
 
-## How to read this
+## How the website calls the API
 
-- **Auth.** The spec declares **no security schemes** and no per-endpoint security. The Auth column is inferred:
-  "verified" means it was checked with an anonymous `curl` (protected endpoints answer `401` with `WWW-Authenticate: Bearer`);
-  "assumed" means it is a guess from the endpoint's purpose.
-- **Response schemas.** The spec declares **no response bodies** for any endpoint (every response is `200` with no content).
-  The shapes under "Observed responses" were read from live anonymous `GET` calls; everything else is unknown until called.
-- **Enums** are integers with no names in the spec.
+- **Base URL:** `API_BASE_URL` from `src/lib/config.ts` (env `VITE_API_BASE_URL`). It ends in `/api`,
+  so the paths below are written without that prefix.
+- **Every call** (`src/lib/api/client.ts`): `credentials: "include"`, `ngrok-skip-browser-warning: true`,
+  `Accept: application/json`; JSON bodies send `Content-Type: application/json`.
+- **POST, PUT, PATCH, DELETE** also send `X-Requested-With: fetch` (the API answers 403 without it).
+- **Session:** HttpOnly cookies set by the API. `token`/`refreshToken` in `AuthResponse` bodies are ignored and
+  never stored. After a reload the app calls `GET /Auth/me` (401 = signed out). On a 401 the client calls
+  `POST /Auth/token-generate` with `{}` once and retries; if that fails the signed-in state is cleared and the
+  user is sent to `/account` (or the `/admin` sign-in).
+- **Guest ID:** the spec still shows `{guestID}` in cart, order and shipment paths; the backend reads the
+  `guestID` cookie instead, so the app leaves it out of every URL (as shown below).
+- **Errors:** `{ title, status, detail }` (a 400's `detail` is the service message), or an array of
+  `{ code, description }` for identity errors. 429 = rate limited. Not-found currently comes back as 400.
+- **Paging:** list endpoints take `page` starting at 1 and return `[]` past the end; the app reads until empty.
+- **Calls only run in the browser** (React Query in components), never in SSR loaders or server functions.
 
-## Request schemas (from the spec, field-for-field)
+## Enums
 
-`?` = nullable/optional. All objects are closed (`additionalProperties: false`).
+Responses send the NAME; request bodies send the NUMBER (delivery, discountType); query filters accept either.
 
-| Schema | Fields |
+| Enum | Values |
 |---|---|
-| `SignInRequest` | email `string(email)`, password `string` — both required |
-| `UserAddRequest` | firstName, lastName, email `email`, role, password, confirmPassword — all required `string` |
-| `PasswordChangeRequest` | oldPassword, newPassword — required |
-| `PasswordResetRequest` | email, token — required; newPassword? |
-| `ConfirmEmailRequest` | email, token — required |
-| `TokenRequest` | token?, refreshToken? |
-| `AddressAddRequest` | fullName (≤100), phoneNo (≤16, `^\+\d{9,15}$`), street (≤200), city (≤50), country (≤50) required; postalCode? (≤50) |
-| `AddressUpdateRequest` | same fields as above, all optional/nullable |
-| `CategoryAddRequest` | name, description — required, min length 1 |
-| `CategoryUpdateRequest` | name?, description? |
-| `CouponAddRequest` | discountType `DiscountType`, expiry `date`, minOrderAmount, discountValue, maxDiscountAmount (`double`, 0…2147483647) — all required. **No `code` field.** |
-| `CouponUpdateRequest` | discountType? (**`string`**, not the enum), expiry? `date`, minOrderAmount?, discountValue?, maxDiscountAmount? |
-| `CouponSearchRequest` | search?, isActive `bool`, isExpired `bool` |
-| `ProductAddRequest` | name, description (min 1), unitPrice, wholeSalePrice (`double` ≥ 0.01), categoryID `uuid` — all required |
-| `ProductUpdateRequest` | same, all optional |
-| `ProductSearchRequest` | searchTerm?, priceDescending `bool` |
-| `ProductOfferRequest` | salePrice (≥ 0.01), offerStart `date`, offerEnd `date` — required |
-| `VariantAddRequest` | productID `uuid`, size (≤**3**), color (≤30), stock `int32` (0…10000) — required |
-| `VariantUpdateRequest` | size? (≤**5**), color? (≤30) |
-| `OrderAddRequest` | delivery `DeliveryMethod` required; coupon?, guestEmail?, addressID? `uuid`, address `AddressAddRequest` |
-| `StoreAddRequest` | storeName (≤100), email (≤256), phoneNo (≤16), shippingWithinCity, shippingWithinCountry, shippingOutsideCountry `double` required; country?, city? |
-| `ShippingChargesUpdateRequest` | shippingWithinCity?, shippingWithinCountry?, shippingOutsideCountry? |
-| image upload (`multipart/form-data`) | productID `uuid`, image `binary`, isPrimary `bool` — all required |
-
-Enums: `DeliveryMethod` 0,1,2 · `DiscountType` 0,1,2 · `OrderStatus` 0–7 · `RefundStatus` 0,1,2 (names not in the spec).
-
-## Observed responses (live, anonymous)
-
-- `GET /api/Categories` → `[{ id, name, description, imageUrl, createdAt, updatedAt, deletedAt, createdBy, updatedBy, deletedBy, isDeleted }]`
-- `GET /api/settings` → `{ id, storeName, email, phoneNo, country, city, shippingWithinCity, shippingWithinCountry, shippingOutsideCountry, updatedAt, updatedBy, user }`
-- `GET /api/products/category/{id}?page=1` with body `{}` → `[{ id, name, description, unitPrice, wholeSalePrice, salePrice, offerStart, offerEnd, categoryID, variants: [], images: [] }]` (item shapes of `variants`/`images` not seen: both empty)
-- `GET /api/products/category/{id}` **without** a body → `415 Unsupported Media Type`
-- `GET /api/cart/{unknown id}` → `404` `application/problem+json` `{ type, title, status, traceId }`
-- `GET /api/orders`, `GET /api/payments/refunds` anonymous → `401`, empty body, `WWW-Authenticate: Bearer`
-- Responses carry **no `Access-Control-Allow-*` headers**, and `OPTIONS` preflight returns `405 Method Not Allowed`.
+| OrderStatus | 0 Pending, 1 Processing, 2 Shipped, 3 Delivered, 4 Cancelled, 5 Returned, 6 Expired, 7 Failed |
+| PaymentStatus | 0 Pending, 1 Processing, 2 Paid, 3 Failed, 4 Refunded |
+| RefundStatus | 0 Requested, 1 Authorized, 2 Refunded |
+| ShipmentStatus | 0 Pending, 1 Processing, 2 Shipped, 3 Delivered, 4 Returned, 5 Cancelled, 6 Failed |
+| DeliveryMethod | 0 NotSet (refused), 1 PickUp, 2 Delivery |
+| DiscountType | 0 Percentage, 1 Fixed, 2 FreeShipping |
+| Country | 0 Kenya, 1 Tanzania, 2 Uganda, 3 Ethiopia |
+| Roles | Customer, Admin |
 
 ## Endpoints
 
-| Method | Path | Auth | Parameters | Request body | Responses (spec) | Used by (app screen) |
+Auth is read from the documented responses: 403 → Admin, 401 → signed in, otherwise public.
+"—" in the last column means the app does not call it (no screen needs it yet).
+
+| Method | Path (after `/api`) | Auth | Parameters | Request body | Responses | Used by (app screen) |
 |---|---|---|---|---|---|---|
-| POST | `/api/addresses` | signed-in user | — | `AddressAddRequest` (application/json) | 200 (no schema) | Checkout (signed-in: save a new address) — no dedicated address UI yet |
-| GET | `/api/addresses` | signed-in user | — | — | 200 (no schema) | Checkout prefill (signed-in only, requirement 9) |
-| GET | `/api/addresses/{addressID}` | signed-in user | path `addressID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| PUT | `/api/addresses/{addressID}` | signed-in user | path `addressID`: `string(uuid)` | `AddressUpdateRequest` (application/json) | 200 (no schema) | — (no UI) |
-| DELETE | `/api/addresses/{addressID}` | signed-in user | path `addressID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| POST | `/api/Auth/sign-up` | none (public) | — | `UserAddRequest` (application/json) | 200 (no schema) | /account → Create account |
-| POST | `/api/Auth/sign-in` | none (public) | — | `SignInRequest` (application/json) | 200 (no schema) | /account → Sign in; /admin owner sign-in (replaces local passcode) |
-| GET | `/api/Auth/sign-out` | signed-in user | — | — | 200 (no schema) | /account → Sign out; /admin → Lock |
-| POST | `/api/Auth/role/create/{role}` | admin (assumed — spec declares no security) | path `role`: `string` | — | 200 (no schema) | — (backend setup, no UI) |
-| POST | `/api/Auth/password-forgot` | none (public) | — | `string` (application/json) | 200 (no schema) | — (no UI) |
-| POST | `/api/Auth/password-reset` | none (public) | — | `PasswordResetRequest` (application/json) | 200 (no schema) | — (no UI) |
-| POST | `/api/Auth/password-change` | signed-in user | — | `PasswordChangeRequest` (application/json) | 200 (no schema) | — (no UI) |
-| POST | `/api/Auth/token-generate` | admin (assumed — spec declares no security) | — | `TokenRequest` (application/json) | 200 (no schema) | Unclear — token refresh? (see open questions) |
-| POST | `/api/Auth/account-deactivate/{userID}` | admin (assumed — spec declares no security) | path `userID`: `string(uuid)` | — | 200 (no schema) | — (no UI; Customers tab has no user IDs) |
-| POST | `/api/Auth/account-reactivate/{userID}` | admin (assumed — spec declares no security) | path `userID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| POST | `/api/Auth/email-confirm-request` | none (public) | — | `string` (application/json) | 200 (no schema) | — (no UI) |
-| POST | `/api/Auth/email-confirm` | none (public) | — | `ConfirmEmailRequest` (application/json) | 200 (no schema) | — (no UI) |
-| POST | `/api/cart/{variantID}/{guestID}` | guest (guestID) or signed-in user | path `variantID`: `string(uuid)`<br>path `guestID`: `string(uuid)`<br>query `quantity`: `integer(int32)` (optional) | — | 200 (no schema) | Collection page → Add to bag / Buy now |
-| DELETE | `/api/cart/items/{itemID}/{guestID}` | guest (guestID) or signed-in user | path `itemID`: `string(uuid)`<br>path `guestID`: `string(uuid)` | — | 200 (no schema) | Bag sheet → Remove line |
-| GET | `/api/cart/{guestID}` | guest (guestID) or signed-in user | path `guestID`: `string(uuid)` | — | 200 (no schema) | Bag sheet (header count, lines, totals) |
-| DELETE | `/api/cart/{guestID}` | guest (guestID) or signed-in user | path `guestID`: `string(uuid)` | — | 200 (no schema) | Bag sheet (clear) — not exposed in UI today |
-| PATCH | `/api/cart/{itemID}/{guestID}` | guest (guestID) or signed-in user | path `itemID`: `string(uuid)`<br>path `guestID`: `string(uuid)`<br>query `quantity`: `integer(int32)` (optional) | — | 200 (no schema) | Bag sheet → +/- quantity |
-| POST | `/api/Categories` | admin (assumed — spec declares no security) | — | `CategoryAddRequest` (application/json) | 200 (no schema) | /admin → Collections → Add |
-| GET | `/api/Categories` | none (public, verified for Categories/settings) | — | — | 200 (no schema) | Home grid, header collection nav, collection page title, admin pickers |
-| GET | `/api/Categories/deleted` | admin (assumed — spec declares no security) | — | — | 200 (no schema) | — (no UI) |
-| GET | `/api/Categories/{categoryID}` | none (public, verified for Categories/settings) | path `categoryID`: `string(uuid)` | — | 200 (no schema) | Collection page (optional; list already has it) |
-| PUT | `/api/Categories/{categoryID}` | admin (assumed — spec declares no security) | path `categoryID`: `string(uuid)` | `CategoryUpdateRequest` (application/json) | 200 (no schema) | — (Collections tab has no edit UI) |
-| DELETE | `/api/Categories/{categoryID}` | admin (assumed — spec declares no security) | path `categoryID`: `string(uuid)` | — | 200 (no schema) | — (Collections tab has no delete UI) |
-| PATCH | `/api/Categories/{categoryID}/restore` | admin (assumed — spec declares no security) | path `categoryID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| POST | `/api/coupons` | admin (assumed — spec declares no security) | — | `CouponAddRequest` (application/json) | 200 (no schema) | /admin → Offers & codes → Create |
-| GET | `/api/coupons` | admin (assumed — spec declares no security) | query `page`: `integer(int32)` (optional) | — | 200 (no schema) | /admin → Offers & codes list |
-| GET | `/api/coupons/deleted` | admin (assumed — spec declares no security) | query `page`: `integer(int32)` (optional) | — | 200 (no schema) | — (no UI) |
-| GET | `/api/coupons/search` | admin (assumed — spec declares no security) | query `page`: `integer(int32)` (optional) | `CouponSearchRequest` (application/json) ⚠ body on GET | 200 (no schema) | Bag → apply promo code? (GET with JSON body — not callable from a browser) |
-| GET | `/api/coupons/{couponID}` | admin (assumed — spec declares no security) | path `couponID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| PUT | `/api/coupons/{couponID}` | admin (assumed — spec declares no security) | path `couponID`: `string(uuid)` | `CouponUpdateRequest` (application/json) | 200 (no schema) | — (no UI) |
-| DELETE | `/api/coupons/{couponID}` | admin (assumed — spec declares no security) | path `couponID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| PATCH | `/api/coupons/{couponID}/deactivate` | admin (assumed — spec declares no security) | path `couponID`: `string(uuid)` | — | 200 (no schema) | /admin → Offers → active toggle |
-| PATCH | `/api/coupons/{couponID}/reactivate` | admin (assumed — spec declares no security) | path `couponID`: `string(uuid)` | — | 200 (no schema) | /admin → Offers → active toggle |
-| PATCH | `/api/coupons/{couponID}/restore` | admin (assumed — spec declares no security) | path `couponID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| POST | `/api/images` | admin (assumed — spec declares no security) | — | `multipart/form-data`: productID `uuid`, image `binary`, isPrimary `boolean` (all required) | 200 (no schema) | /admin → Product flow → Images step |
-| DELETE | `/api/images/{imageID}` | admin (assumed — spec declares no security) | path `imageID`: `string(uuid)` | — | 200 (no schema) | /admin → Product flow → Images step (remove) |
-| POST | `/api/orders/{guestID}` | guest (guestID) or signed-in user | path `guestID`: `string(uuid)` | `OrderAddRequest` (application/json) | 200 (no schema) | Bag → Checkout → Place order |
-| GET | `/api/orders/{orderID}` | admin (assumed — spec declares no security) | path `orderID`: `string(uuid)` | — | 200 (no schema) | — (no order detail UI) |
-| GET | `/api/orders/{orderID}/{guestID}` | guest (guestID) or signed-in user | path `orderID`: `string(uuid)`<br>path `guestID`: `string(uuid)` | — | 200 (no schema) | — (no order detail UI) |
-| GET | `/api/orders/myorders/{guestID}` | guest (guestID) or signed-in user | path `guestID`: `string(uuid)`<br>query `page`: `integer(int32)` (optional)<br>query `status`: `OrderStatus` (optional) | — | 200 (no schema) | /account → Your orders |
-| GET | `/api/orders` | admin (verified: 401 Bearer when anonymous) | query `page`: `integer(int32)` (optional)<br>query `status`: `OrderStatus` (optional) | — | 200 (no schema) | /admin → Orders, Overview metrics, Customers (derived) |
-| POST | `/api/orders/cancel/{orderID}/{guestID}` | guest (guestID) or signed-in user | path `orderID`: `string(uuid)`<br>path `guestID`: `string(uuid)` | — | 200 (no schema) | — (no cancel UI) |
-| PATCH | `/api/orders/status/orderID` | admin (assumed — spec declares no security) | query `orderID`: `string(uuid)` (optional) | — | 200 (no schema) | /admin → Orders → Update status (no body: target status unclear) |
-| PATCH | `/api/orders/failed/orderID` | admin (assumed — spec declares no security) | query `orderID`: `string(uuid)` (optional) | — | 200 (no schema) | /admin → Orders (mark failed?) — unclear |
-| GET | `/email/{email}` | admin (assumed — spec declares no security) | query `email`: `string` (optional)<br>query `page`: `integer(int32)` (optional)<br>path `email`: `string` | — | 200 (no schema) | Unclear (no /api prefix; orders by email — admin Customers?) |
-| GET | `/api/payments` | admin (assumed — spec declares no security) | query `page`: `integer(int32)` (optional) | — | 200 (no schema) | — (no payments UI) |
-| GET | `/api/payments/refunds` | admin (verified: 401 Bearer when anonymous) | query `page`: `integer(int32)` (optional)<br>query `status`: `RefundStatus` (optional) | — | 200 (no schema) | /admin → Refunds (new page, requirement 3) |
-| GET | `/api/payments/{paymentID}` | admin (assumed — spec declares no security) | path `paymentID`: `string(uuid)` | — | 200 (no schema) | /admin → Refunds (detail, optional) |
-| GET | `/api/payments/refund/{paymentID}` | admin (assumed — spec declares no security) | path `paymentID`: `string(uuid)` | — | 200 (no schema) | /admin → Refunds → Authorize? (GET; semantics unclear) |
-| GET | `/api/payments/order/{orderID}` | admin (assumed — spec declares no security) | path `orderID`: `string(uuid)` | — | 200 (no schema) | /admin → Orders → Payment column (optional) |
-| GET | `/api/payments/payment/verify/{paymentID}` | admin (assumed — spec declares no security) | path `paymentID`: `string` | — | 200 (no schema) | Payment return page? (no UI; Paystack redirect flow unclear) |
-| POST | `/api/payments/payment/verify` | webhook (not the browser) | — | — | 200 (no schema) | — (Paystack webhook, server-to-server) |
-| POST | `/api/payments/refund/verify` | webhook (not the browser) | — | — | 200 (no schema) | — (Paystack webhook, server-to-server) |
-| POST | `/api/products` | admin (assumed — spec declares no security) | — | `ProductAddRequest` (application/json) | 200 (no schema) | /admin → Product flow → Details step (create) |
-| GET | `/api/products/category/{categoryID}` | none (public, verified for Categories/settings) | query `page`: `integer(int32)` (optional)<br>path `categoryID`: `string(uuid)` | `ProductSearchRequest` (application/json) ⚠ body on GET | 200 (no schema) | Collection page, Home counts, admin Products list (GET with JSON body — see blockers) |
-| GET | `/api/products/deleted` | admin (assumed — spec declares no security) | query `page`: `integer(int32)` (optional) | — | 200 (no schema) | /admin → Products (archived rows) |
-| GET | `/api/products/{productID}` | none (public, verified for Categories/settings) | path `productID`: `string(uuid)` | — | 200 (no schema) | /admin → Product flow (edit), collection detail sheet |
-| PUT | `/api/products/{productID}` | admin (assumed — spec declares no security) | path `productID`: `string(uuid)` | `ProductUpdateRequest` (application/json) | 200 (no schema) | /admin → Product flow → Details step (edit) |
-| DELETE | `/api/products/{productID}` | admin (assumed — spec declares no security) | path `productID`: `string(uuid)` | — | 200 (no schema) | /admin → Products → Archive |
-| PATCH | `/api/products/{productID}/restore` | admin (assumed — spec declares no security) | path `productID`: `string(uuid)` | — | 200 (no schema) | /admin → Products → Restore |
-| PUT | `/api/products/{productID}/offer/setup` | admin (assumed — spec declares no security) | path `productID`: `string(uuid)` | `ProductOfferRequest` (application/json) | 200 (no schema) | /admin → Product flow → Sale price |
-| PATCH | `/api/products/{productID}/offer/remove` | admin (assumed — spec declares no security) | path `productID`: `string(uuid)` | — | 200 (no schema) | /admin → Product flow → clear sale price |
-| POST | `/api/settings` | admin (assumed — spec declares no security) | — | `StoreAddRequest` (application/json) | 200 (no schema) | /admin → Store settings (first save, if none exists) |
-| GET | `/api/settings` | none (public, verified for Categories/settings) | — | — | 200 (no schema) | Header/checkout (pickup city, shipping tiers), /admin → Store settings |
-| PUT | `/api/settings` | admin (assumed — spec declares no security) | — | `ShippingChargesUpdateRequest` (application/json) | 200 (no schema) | /admin → Store settings (shipping charges only) |
-| GET | `/api/shipments/{shipmentID}` | admin (assumed — spec declares no security) | path `shipmentID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| PATCH | `/api/shipments/{shipmentID}` | admin (assumed — spec declares no security) | path `shipmentID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| GET | `/api/shipments/tracking/{trackingNo}` | admin (assumed — spec declares no security) | path `trackingNo`: `string` | — | 200 (no schema) | — (no UI) |
-| GET | `/api/shipments/{orderID}/{guestID}` | guest (guestID) or signed-in user | path `orderID`: `string(uuid)`<br>path `guestID`: `string(uuid)` | — | 200 (no schema) | — (no UI) |
-| POST | `/api/variants` | admin (assumed — spec declares no security) | — | `VariantAddRequest` (application/json) | 200 (no schema) | /admin → Product flow → Variants step |
-| GET | `/api/variants/{variantID}` | admin (assumed — spec declares no security) | path `variantID`: `string(uuid)` | — | 200 (no schema) | — (variants come with the product) |
-| PUT | `/api/variants/{variantID}` | admin (assumed — spec declares no security) | path `variantID`: `string(uuid)` | `VariantUpdateRequest` (application/json) | 200 (no schema) | /admin → Product flow → Variants step (edit) |
-| DELETE | `/api/variants/{variantID}` | admin (assumed — spec declares no security) | path `variantID`: `string(uuid)` | — | 200 (no schema) | /admin → Product flow → Variants step (remove) |
-| PATCH | `/api/variants/{variantID}` | admin (assumed — spec declares no security) | path `variantID`: `string(uuid)` | — | 200 (no schema) | Unclear (no body — restore?) |
-| POST | `/api/variants/{variantID}/restock` | admin (assumed — spec declares no security) | path `variantID`: `string(uuid)`<br>query `quantity`: `integer(int32)` (optional) | — | 200 (no schema) | /admin → Product flow → Variants step (restock) |
+| POST | `/addresses` | signed in | — | `AddressAddRequest` | 201 `AddressResponse`, 400 `ProblemDetails`, 401 `ProblemDetails` | — (no address book UI) |
+| GET | `/addresses` | signed in | — | — | 200 `AddressResponse`[], 401 `ProblemDetails` | Checkout prefill — signed-in clients only |
+| GET | `/addresses/{addressID}` | signed in | path `addressID`: `string(uuid)` | — | 200 `AddressResponse`, 401 `ProblemDetails`, 404 `ProblemDetails` | — |
+| PUT | `/addresses/{addressID}` | signed in | path `addressID`: `string(uuid)` | `AddressUpdateRequest` | 200 `AddressResponse`, 400 `ProblemDetails`, 401 `ProblemDetails` | — |
+| DELETE | `/addresses/{addressID}` | signed in | path `addressID`: `string(uuid)` | — | 204, 400 `ProblemDetails`, 401 `ProblemDetails` | — |
+| POST | `/Auth/sign-up` | public | — | `UserAddRequest` | 204, 400 `ProblemDetails` | /account → Create account (role "Customer") |
+| POST | `/Auth/sign-in` | public | — | `SignInRequest` | 200 `AuthResponse`, 400 `ProblemDetails` | /account → Sign in; /admin → Owner sign in |
+| POST | `/Auth/sign-out` | public | — | — | 200 | /account → Sign out; /admin → Lock atelier |
+| GET | `/Auth/me` | signed in | — | — | 200 `MeResponse`, 401 `ProblemDetails` | Every page after a reload (header name, /account, /admin gate) |
+| POST | `/Auth/role/create/{role}` | Admin | path `role`: `string` | — | 200, 400 `IdentityError`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| POST | `/Auth/password-forgot` | public | — | `string` | 200, 400 `ProblemDetails` | — |
+| POST | `/Auth/password-reset` | public | — | `PasswordResetRequest` | 200, 400 `IdentityError`[] | — |
+| POST | `/Auth/password-change` | signed in | — | `PasswordChangeRequest` | 200, 400 `IdentityError`[], 401 `ProblemDetails` | — |
+| POST | `/Auth/token-generate` | signed in | — | `TokenRequest` | 200 `AuthResponse`, 401 `ProblemDetails` | API client: once after a 401, body {} |
+| POST | `/Auth/account-deactivate/{userID}` | Admin | path `userID`: `string(uuid)` | — | 200 `IdentityResult`, 400 `IdentityError`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| POST | `/Auth/account-reactivate/{userID}` | Admin | path `userID`: `string(uuid)` | — | 200 `IdentityResult`, 400 `IdentityError`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| POST | `/Auth/email-confirm-request` | public | — | `string` | 200, 400 `ProblemDetails` | — |
+| POST | `/Auth/email-confirm` | public | — | `ConfirmEmailRequest` | 200, 400 `IdentityError`[] | — |
+| POST | `/cart/{variantID}` | guest cookie or signed in | path `variantID`: `string(uuid)`<br>query `quantity`: `integer(int32)`? | — | 200 `CartResponse`, 400 `ProblemDetails` | Collection → Add to Bag / Buy Now; Bag → Undo |
+| DELETE | `/cart/items/{itemID}` | guest cookie or signed in | path `itemID`: `string(uuid)` | — | 200 `CartResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | Bag → remove line, − to zero |
+| GET | `/cart` | guest cookie or signed in | — | — | 200 `CartResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | Header bag count, Bag sheet |
+| DELETE | `/cart` | guest cookie or signed in | — | — | 200 `CartResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | — |
+| PATCH | `/cart/{itemID}` | guest cookie or signed in | path `itemID`: `string(uuid)`<br>query `quantity`: `integer(int32)`? | — | 200 `CartResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | Bag → + / − |
+| POST | `/Categories` | Admin | — | `CategoryAddRequest` | 201 `CategoryResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Collections → Add |
+| GET | `/Categories` | public | — | — | 200 `CategoryResponse`[] | Home grid, header nav, collection page, admin |
+| GET | `/Categories/deleted` | Admin | — | — | 200 `CategoryResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| GET | `/Categories/{categoryID}` | public | path `categoryID`: `string(uuid)` | — | 200 `CategoryResponse`, 404 `ProblemDetails` | — |
+| PUT | `/Categories/{categoryID}` | Admin | path `categoryID`: `string(uuid)` | `CategoryUpdateRequest` | 200 `CategoryResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| DELETE | `/Categories/{categoryID}` | Admin | path `categoryID`: `string(uuid)` | — | 204, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Collections → Remove |
+| PATCH | `/Categories/{categoryID}/restore` | Admin | path `categoryID`: `string(uuid)` | — | 200 `CategoryResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| POST | `/coupons` | Admin | — | `CouponAddRequest` | 201 `CouponResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Offers & codes → Create |
+| GET | `/coupons` | public | query `page`: `integer(int32)`? | — | 200 `CouponResponse`[] | /admin → Offers & codes list |
+| GET | `/coupons/deleted` | Admin | query `page`: `integer(int32)`? | — | 200 `CouponResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| GET | `/coupons/search` | public | query `search`: `string`?<br>query `isActive`: `boolean`?<br>query `isExpired`: `boolean`?<br>query `page`: `integer(int32)`? | — | 200 `CouponResponse`[] | Bag → A private offer → Apply |
+| GET | `/coupons/{couponID}` | public | path `couponID`: `string(uuid)` | — | 200 `CouponResponse`, 404 `ProblemDetails` | — |
+| PUT | `/coupons/{couponID}` | Admin | path `couponID`: `string(uuid)` | `CouponUpdateRequest` | 200 `CouponResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| DELETE | `/coupons/{couponID}` | Admin | path `couponID`: `string(uuid)` | — | 204, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| PATCH | `/coupons/{couponID}/deactivate` | Admin | path `couponID`: `string(uuid)` | — | 200 `CouponResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Offers → Pause |
+| PATCH | `/coupons/{couponID}/reactivate` | Admin | path `couponID`: `string(uuid)` | — | 200 `CouponResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Offers → Activate |
+| PATCH | `/coupons/{couponID}/restore` | Admin | path `couponID`: `string(uuid)` | — | 200 `CouponResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| POST | `/images` | Admin | — | multipart: productID, image (file), isPrimary | 200 `ImageResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 3 · Images |
+| DELETE | `/images/{imageID}` | Admin | path `imageID`: `string(uuid)` | — | 204, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 3 · Images → Remove |
+| POST | `/orders` | guest cookie or signed in | — | `OrderAddRequest` | 200 `OrderResponse`, 400 `ProblemDetails` | Checkout → Place order (then redirect to paymentUrl) |
+| GET | `/orders/{orderID}` | Admin | path `orderID`: `string(uuid)` | — | 200 `OrderResponse`, 401 `ProblemDetails`, 403 `ProblemDetails`, 404 `ProblemDetails` | — |
+| GET | `/orders/mine/{orderID}` | guest cookie or signed in | path `orderID`: `string(uuid)` | — | 200 `OrderResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | — |
+| GET | `/orders/myorders` | guest cookie or signed in | query `page`: `integer(int32)`?<br>query `status`: `OrderStatus`? | — | 200 `OrderResponse`[], 400 `ProblemDetails` | /account → Your orders |
+| GET | `/orders` | Admin | query `page`: `integer(int32)`?<br>query `status`: `OrderStatus`? | — | 200 `OrderResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Overview, Orders, Customers, nav badge |
+| POST | `/orders/cancel/{orderID}` | guest cookie or signed in | path `orderID`: `string(uuid)` | — | 200 `OrderResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | — |
+| PATCH | `/orders/status/{orderID}` | Admin | path `orderID`: `string(uuid)` | — | 200 `OrderResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Orders → Mark shipped / delivered |
+| PATCH | `/orders/failed/{orderID}` | Admin | path `orderID`: `string(uuid)` | — | 200 `OrderResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Orders → Mark failed |
+| GET | `/orders/email/{email}` | Admin | path `email`: `string`<br>query `page`: `integer(int32)`? | — | 200 `OrderResponse`[], 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| GET | `/payments` | Admin | query `page`: `integer(int32)`? | — | 200 `PaymentResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| GET | `/payments/refunds` | Admin | query `page`: `integer(int32)`?<br>query `status`: `RefundStatus`? | — | 200 `PaymentResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Refunds (one call per RefundStatus) |
+| GET | `/payments/{paymentID}` | Admin | path `paymentID`: `string(uuid)` | — | 200 `PaymentResponse`, 401 `ProblemDetails`, 403 `ProblemDetails`, 404 `ProblemDetails` | — |
+| POST | `/payments/refund/{paymentID}` | Admin | path `paymentID`: `string(uuid)` | — | 200 `PaymentResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Refunds → Authorize refund |
+| GET | `/payments/order/{orderID}` | Admin | path `orderID`: `string(uuid)` | — | 200 `PaymentResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| GET | `/payments/payment/verify/{paymentID}` | public | path `paymentID`: `string` | — | 200 `PaystackVerifyResponse`, 400 `ProblemDetails` | — |
+| POST | `/payments/payment/verify` | webhook | — | — | 200 `PaymentResponse`, 400 `ProblemDetails`, 401 `ProblemDetails` | — (Paystack webhook) |
+| POST | `/payments/refund/verify` | webhook | — | — | 200 `PaymentResponse`, 400 `ProblemDetails`, 401 `ProblemDetails` | — (Paystack webhook) |
+| POST | `/products` | Admin | — | `ProductAddRequest` | 201 `ProductResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 1 · Details (new) |
+| GET | `/products/category/{categoryID}` | public | query `page`: `integer(int32)`?<br>path `categoryID`: `string(uuid)`<br>query `SearchTerm`: `string`?<br>query `PriceDescending`: `boolean`? | — | 200 `ProductResponse`[], 400 `ProblemDetails` | Collection page, home counts, admin products |
+| GET | `/products/deleted` | Admin | query `page`: `integer(int32)`? | — | 200 `ProductResponse`[], 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Products (archived rows) |
+| GET | `/products/{productID}` | public | path `productID`: `string(uuid)` | — | 200 `ProductResponse`, 404 `ProblemDetails` | /admin → Product flow; Bag line details |
+| PUT | `/products/{productID}` | Admin | path `productID`: `string(uuid)` | `ProductUpdateRequest` | 200 `ProductResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 1 · Details (edit) |
+| DELETE | `/products/{productID}` | Admin | path `productID`: `string(uuid)` | — | 204, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → Archive this product |
+| PATCH | `/products/{productID}/restore` | Admin | path `productID`: `string(uuid)` | — | 200 `ProductResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Products → Restore |
+| PUT | `/products/{productID}/offer/setup` | Admin | path `productID`: `string(uuid)` | `ProductOfferRequest` | 200 `ProductResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → Sale price + offer dates |
+| PATCH | `/products/{productID}/offer/remove` | Admin | path `productID`: `string(uuid)` | — | 200 `ProductResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → clear sale price |
+| POST | `/settings` | Admin | — | `StoreAddRequest` | 200 `StoreResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Store settings (only before the store exists) |
+| GET | `/settings` | public | — | — | 200 `StoreResponse`, 400 `ProblemDetails` | Checkout (pickup, shipping tiers), footer contact, /admin → Store settings |
+| PUT | `/settings` | Admin | — | `ShippingChargesUpdateRequest` | 200 `StoreResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Store settings (shipping charges) |
+| GET | `/shipments/{shipmentID}` | Admin | path `shipmentID`: `string(uuid)` | — | 200 `ShipmentResponse`, 401 `ProblemDetails`, 403 `ProblemDetails`, 404 `ProblemDetails` | — |
+| PATCH | `/shipments/{shipmentID}` | Admin | path `shipmentID`: `string(uuid)` | — | 200 `ShipmentResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — |
+| GET | `/shipments/tracking/{trackingNo}` | public | path `trackingNo`: `string` | — | 200 `ShipmentResponse`, 404 `ProblemDetails` | — |
+| GET | `/shipments/order/{orderID}` | guest cookie or signed in | path `orderID`: `string(uuid)` | — | 200 `ShipmentResponse`, 400 `ProblemDetails`, 404 `ProblemDetails` | — |
+| POST | `/variants` | Admin | — | `VariantAddRequest` | 201 `VariantResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 2 · Variants → Add |
+| GET | `/variants/{variantID}` | public | path `variantID`: `string(uuid)` | — | 200 `VariantResponse`, 404 `ProblemDetails` | Bag line (variant → product) |
+| PUT | `/variants/{variantID}` | Admin | path `variantID`: `string(uuid)` | `VariantUpdateRequest` | 200 `VariantResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 2 · Variants → Edit |
+| DELETE | `/variants/{variantID}` | Admin | path `variantID`: `string(uuid)` | — | 204, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 2 · Variants → Remove |
+| PATCH | `/variants/{variantID}` | Admin | path `variantID`: `string(uuid)` | — | 200 `VariantResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | — (purpose not documented) |
+| POST | `/variants/{variantID}/restock` | Admin | path `variantID`: `string(uuid)`<br>query `quantity`: `integer(int32)`? | — | 200 `VariantResponse`, 400 `ProblemDetails`, 401 `ProblemDetails`, 403 `ProblemDetails` | /admin → Product flow → 2 · Variants → Restock |

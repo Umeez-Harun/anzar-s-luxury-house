@@ -30,7 +30,9 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Application architecture
-- Keep storefront data and commerce interactions in browser-local persistence with pure shared domain helpers, because this application must run without hosted services or external APIs.
-- Keep customer-facing shopping routes separate from the owner management route, because owner operations are not part of customer account flows.
-- Keep backend request DTO types and pure request builders in `src/lib/contracts.ts`, so forms can match the API contract before any network service is connected.
-- Store product variants and uploaded image previews within `StoreData` and persist them through the existing browser-local store, because catalog management must remain available without hosted services.
+- Storefront and atelier data come from the ECom API (see `docs/api/ENDPOINTS.md`). Every call goes through the one client in `src/lib/api/client.ts` (cookies via `credentials: "include"`, `X-Requested-With: fetch` on state-changing calls, one `ApiError` type, 401 → refresh once, then sign-out), because the session lives in the API's HttpOnly cookies.
+- The API's base URL lives only in `src/lib/config.ts` (`API_BASE_URL`, from `VITE_API_BASE_URL`).
+- Make cookie-bearing calls in the browser only (React Query hooks in `src/lib/api/queries.ts`), never in SSR loaders or server functions, because the server would send none of the user's cookies.
+- Never store session tokens or the guest id in localStorage/sessionStorage; the guest cart rides on the API's guestID cookie.
+- Keep request/response types in `src/lib/api/types.ts`, field-for-field from `docs/api/swagger.json`, and pure request builders in `src/lib/contracts.ts`, so forms match the API contract.
+- Keep customer-facing shopping routes separate from the owner management route (`/admin`, Admin role only), because owner operations are not part of customer account flows.
